@@ -1,64 +1,55 @@
 package com.cvlvky.cloudroll.ui
 
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -67,59 +58,343 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import com.cvlvky.cloudroll.data.Prefs
+import com.cvlvky.cloudroll.gallery.AlbumRow
+import com.cvlvky.cloudroll.gallery.GType
+import com.cvlvky.cloudroll.gallery.GalleryDb
+import com.cvlvky.cloudroll.gallery.GalleryQuery
+import com.cvlvky.cloudroll.gallery.GridLayout
+import com.cvlvky.cloudroll.gallery.Group
+import com.cvlvky.cloudroll.gallery.IndexSync
+import com.cvlvky.cloudroll.gallery.RowSet
+import com.cvlvky.cloudroll.gallery.Sort
+import com.cvlvky.cloudroll.gallery.TileCache
 import com.cvlvky.cloudroll.tg.MediaFilter
-import com.cvlvky.cloudroll.tg.Page
-import com.cvlvky.cloudroll.tg.Repo
 import com.cvlvky.cloudroll.tg.Tg
 import com.cvlvky.cloudroll.tg.TgMedia
 import com.cvlvky.cloudroll.transfer.SaveEngine
-import com.cvlvky.cloudroll.util.Fmt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import java.io.File
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
-private enum class GalleryView(val label: String, val filter: MediaFilter?) {
-    ALL("All", MediaFilter.ALL),
-    PHOTOS("Photos", MediaFilter.PHOTOS),
-    VIDEOS("Videos", MediaFilter.VIDEOS),
-    FILES("Files", MediaFilter.FILES),
-    STARRED("Starred", null),
+/** One index view ready to draw: its rows and where each sits in the grid. */
+@Immutable
+data class GridContent(val rows: RowSet, val layout: GridLayout, val group: Group?, val full: Boolean)
+
+/** Recent views, so switching tabs or coming back shows the grid at once. */
+private object RowCache {
+    private val map = object : LinkedHashMap<GalleryQuery, GridContent>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<GalleryQuery, GridContent>?) = size > 6
+    }
+
+    @Synchronized
+    fun get(q: GalleryQuery): GridContent? = map[q]
+
+    @Synchronized
+    fun put(q: GalleryQuery, c: GridContent) {
+        map[q] = c
+    }
 }
 
-/** Every photo and video from all your chats, newest first, grouped by day. */
+private fun gridOf(rows: RowSet, group: Group?, full: Boolean) =
+    GridContent(rows, GridLayout.build(rows, group, ZoneId.systemDefault(), LocalDate.now()), group, full)
+
+private fun GridLayout.rowNear(entry: Int): Int {
+    if (size == 0) return 0
+    val e = entry.coerceIn(0, size - 1)
+    return if (isHeader(e)) headerAt(e).firstRow else rowAt(e)
+}
+
+@Composable
+fun rememberGalleryOptions(): GalleryOptions {
+    val sort by Prefs.gallerySort.flow.collectAsState()
+    val group by Prefs.galleryGroup.flow.collectAsState()
+    val originals by Prefs.galleryOriginals.flow.collectAsState()
+    val badges by Prefs.chatBadges.flow.collectAsState()
+    val columns by Prefs.gridColumns.flow.collectAsState()
+    return GalleryOptions(
+        Sort.entries.getOrElse(sort) { Sort.NEWEST },
+        Group.entries.getOrElse(group) { Group.DAY },
+        originals,
+        badges,
+        columns.coerceIn(2, 7),
+    )
+}
+
+fun saveGalleryOptions(o: GalleryOptions) {
+    Prefs.gallerySort.value = o.sort.ordinal
+    Prefs.galleryGroup.value = o.group.ordinal
+    Prefs.galleryOriginals.value = o.originals
+    Prefs.chatBadges.value = o.chatBadges
+    Prefs.gridColumns.value = o.columns
+}
+
+/** Two fingers pinch the grid bigger or smaller; one finger still scrolls. */
+fun Modifier.pinchToResize(): Modifier = pointerInput(Unit) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        var zoom = 1f
+        do {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            if (event.changes.count { it.pressed } >= 2) {
+                zoom *= event.calculateZoom()
+                if (zoom > 1.3f) {
+                    Prefs.gridColumns.value = (Prefs.gridColumns.value - 1).coerceAtLeast(2)
+                    zoom = 1f
+                } else if (zoom < 0.77f) {
+                    Prefs.gridColumns.value = (Prefs.gridColumns.value + 1).coerceAtMost(7)
+                    zoom = 1f
+                }
+                event.changes.forEach { it.consume() }
+            }
+        } while (event.changes.any { it.pressed })
+    }
+}
+
+private fun pairsOf(keys: Collection<String>): List<Pair<Long, Long>> = keys.mapNotNull { k ->
+    val c = k.substringBefore(':').toLongOrNull()
+    val m = k.substringAfter(':').toLongOrNull()
+    if (c == null || m == null) null else c to m
+}
+
+@OptIn(FlowPreview::class)
+@Composable
+private fun debouncedVersion(): Long {
+    val flow = remember { IndexSync.version.debounce(700) }
+    val v by flow.collectAsState(IndexSync.version.value)
+    return v
+}
+
+/**
+ * A grid of index rows: shown at once from the phone's index, filled in with Telegram's thumbnails
+ * as they arrive, with date headers, a fast scroller, pinch to resize and selection.
+ */
+@Composable
+fun IndexGallery(
+    query: GalleryQuery,
+    opts: GalleryOptions,
+    selection: SnapshotStateList<String>,
+    onRows: (RowSet) -> Unit,
+    lead: (@Composable () -> Unit)?,
+    empty: @Composable () -> Unit,
+    footerExtra: (@Composable () -> Unit)? = null,
+    state: LazyGridState = rememberLazyGridState(),
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val group = if (opts.sort.byDate) opts.group else null
+    val version = debouncedVersion()
+    var content by remember(query, group) { mutableStateOf(RowCache.get(query)?.takeIf { it.group == group }) }
+    LaunchedEffect(query, group, version) {
+        if (content == null) content = withContext(Dispatchers.IO) { gridOf(GalleryDb.load(query, 240), group, false) }
+        val full = withContext(Dispatchers.IO) { gridOf(GalleryDb.load(query), group, true) }
+        RowCache.put(query, full)
+        content = full
+    }
+    val c = content
+    if (c == null) {
+        Loading()
+        return
+    }
+    LaunchedEffect(c.rows) { onRows(c.rows) }
+    val leadCount = if (lead != null) 1 else 0
+    LaunchedEffect(c, state) {
+        snapshotFlow {
+            val info = state.layoutInfo.visibleItemsInfo
+            (info.firstOrNull()?.index ?: 0) to (info.lastOrNull()?.index ?: 0)
+        }.distinctUntilChanged().collectLatest { (a, b) ->
+            val r0 = c.layout.rowNear(a - leadCount)
+            val r1 = c.layout.rowNear(b - leadCount)
+            TileCache.ensure(c.rows, r0 - 30, r1 + 90)
+            TileCache.prefetch(c.rows, r1 + 1, r1 + 60)
+        }
+    }
+    val starred by Prefs.starred.flow.collectAsState()
+    val chats by Tg.chats.collectAsState()
+    val selectedSet by remember { derivedStateOf { selection.toHashSet() } }
+    val status by IndexSync.status.collectAsState()
+    Box(Modifier.fillMaxSize().pinchToResize()) {
+        IndexGridContent(
+            rows = c.rows,
+            layout = c.layout,
+            columns = opts.columns,
+            state = state,
+            selection = selectedSet,
+            starred = starred,
+            showChat = opts.chatBadges && query.chats?.size != 1,
+            mediaFor = { TileCache[it] },
+            chatTitle = { Tg.chatTitle(it) },
+            chatInfo = { chats[it] },
+            onOpen = { i ->
+                scope.launch {
+                    val rows = c.rows
+                    val from = (i - 150).coerceAtLeast(0)
+                    val to = (i + 151).coerceAtMost(rows.size)
+                    val list = TileCache.resolve((from until to).map { rows.chatIds[it] to rows.msgIds[it] })
+                    val key = rows.key(i)
+                    val start = list.indexOfFirst { it.key == key }
+                    if (start < 0) toast(ctx, "This one is no longer in Telegram") else openViewer(list, start)
+                }
+            },
+            onToggle = { i ->
+                val key = c.rows.key(i)
+                if (key in selectedSet) selection.remove(key) else selection.add(key)
+            },
+            onHeader = { h ->
+                val keys = headerKeys(c.rows, h)
+                if (keys.all { it in selectedSet }) selection.removeAll(keys.toSet()) else selection.addAll(keys.filter { it !in selectedSet })
+            },
+            lead = lead,
+            footer = {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    when {
+                        c.rows.size == 0 && !c.full -> Loading()
+                        c.rows.size == 0 && (status.complete || query.chats != null || query.search.isNotBlank()) -> empty()
+                        c.rows.size == 0 -> {
+                            Box(Modifier.padding(top = 48.dp)) { CircularProgressIndicator() }
+                            Text(
+                                "Finding your photos and videos…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(16.dp),
+                            )
+                        }
+                    }
+                    footerExtra?.invoke()
+                    if (!status.complete && query.chats == null) {
+                        // Reaching the end of what is indexed asks Telegram for older pages.
+                        LaunchedEffect(c.rows.size) { IndexSync.requestOlder() }
+                        if (!status.running) TextButton(onClick = { IndexSync.requestOlder(6) }) { Text("Load older photos") }
+                    }
+                    IndexStatusLine(status)
+                }
+            },
+        )
+    }
+}
+
+/** The bar shown while index items are selected: select all, star, save, share. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun IndexSelectionBar(rows: RowSet, selection: SnapshotStateList<String>) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val starred by Prefs.starred.flow.collectAsState()
+    val allStarred = selection.isNotEmpty() && selection.all { it in starred }
+    TopAppBar(
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        navigationIcon = { IconButton(onClick = { selection.clear() }) { Icon(Icons.Filled.Close, "Clear selection") } },
+        title = { Text("${"%,d".format(selection.size)} selected") },
+        actions = {
+            IconButton(onClick = {
+                selection.clear()
+                selection.addAll((0 until rows.size).map { rows.key(it) })
+            }) { Icon(Icons.Filled.SelectAll, "Select all") }
+            IconButton(onClick = { Prefs.setStarred(selection.toList(), !allStarred) }) {
+                Icon(if (allStarred) Icons.Filled.Star else Icons.Filled.StarBorder, if (allStarred) "Unstar" else "Star")
+            }
+            IconButton(onClick = {
+                val keys = selection.toList()
+                selection.clear()
+                scope.launch {
+                    val chosen = TileCache.resolve(pairsOf(keys))
+                    val ok = chosen.filter { it.canSave }
+                    ok.groupBy { it.chatId }.forEach { (chatId, list) -> SaveEngine.enqueue(ctx, list, Tg.chatTitle(chatId)) }
+                    toast(ctx, if (ok.size == chosen.size) "Saving ${ok.size} to your phone" else "Saving ${ok.size}; ${chosen.size - ok.size} can't be saved")
+                }
+            }) { Icon(Icons.Filled.Download, "Save to phone") }
+            IconButton(onClick = {
+                val keys = selection.toList()
+                selection.clear()
+                scope.launch {
+                    val list = TileCache.resolve(pairsOf(keys.take(100))).filter { it.canSave }
+                    if (list.isEmpty()) {
+                        toast(ctx, "These chats don't allow sharing")
+                        return@launch
+                    }
+                    toast(ctx, if (keys.size > 100) "Sharing the first 100…" else "Getting ${list.size} files…")
+                    val paths = list.mapNotNull { m -> Tg.localPath(m.file, 16)?.let { it to m.mime } }
+                    shareMany(ctx, paths)
+                }
+            }) { Icon(Icons.Filled.Share, "Share") }
+        },
+    )
+}
+
+/** Chats with photos or videos, newest first; reloads as the index changes. */
+@Composable
+fun rememberAlbums(hidden: Set<Long>): List<AlbumRow> {
+    val version = debouncedVersion()
+    val albums by produceState(emptyList<AlbumRow>(), version, hidden) {
+        value = withContext(Dispatchers.IO) { GalleryDb.albums(hidden) }
+    }
+    return albums
+}
+
+/** Every photo and video from your chats, from the index on the phone: Photos, Videos, Albums, Starred. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GalleryScreen() {
-    var viewName by rememberSaveable { mutableStateOf(GalleryView.ALL.name) }
-    val view = GalleryView.valueOf(viewName)
+    val ctx = LocalContext.current
+    var tabName by rememberSaveable { mutableStateOf(GalleryTab.PHOTOS.name) }
+    val tab = GalleryTab.valueOf(tabName)
     var searching by rememberSaveable { mutableStateOf(false) }
     var queryInput by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
+    var chatFilter by rememberSaveable { mutableStateOf<Long?>(null) }
+    var showOptions by remember { mutableStateOf(false) }
+    var showChooser by remember { mutableStateOf(false) }
+    val opts = rememberGalleryOptions()
+    val chosenRaw by Prefs.galleryChats.flow.collectAsState()
+    val hiddenRaw by Prefs.hiddenChats.flow.collectAsState()
     val starred by Prefs.starred.flow.collectAsState()
+    val chosen = remember(chosenRaw) { chosenRaw.mapNotNull { it.toLongOrNull() }.toSet() }
+    val hidden = remember(hiddenRaw) { hiddenRaw.mapNotNull { it.toLongOrNull() }.toSet() }
+    val chats by Tg.chats.collectAsState()
+    val status by IndexSync.status.collectAsState()
     val selection = remember { mutableStateListOf<String>() }
-    val feed = remember(view, query, if (view == GalleryView.STARRED) starred else null) {
-        val f = view.filter
-        if (f == null) starredFeed(starred) else Feeds.all(f, query)
+    var rowsShown by remember { mutableStateOf(RowSet.EMPTY) }
+    val albums = rememberAlbums(hidden)
+    LaunchedEffect(Unit) {
+        IndexSync.start()
+        Tg.loadAllChats()
     }
+
+    BackHandler(enabled = selection.isNotEmpty() || searching || chatFilter != null) {
+        when {
+            selection.isNotEmpty() -> selection.clear()
+            searching -> {
+                searching = false
+                queryInput = ""
+                query = ""
+            }
+            else -> chatFilter = null
+        }
+    }
+
+    val starredFeedNow = remember(starred) { starredFeed(starred) }
     Column(Modifier.fillMaxSize()) {
-        if (selection.isNotEmpty()) {
-            SelectionBar(feed, selection)
-        } else {
-            TopAppBar(
+        when {
+            selection.isNotEmpty() && tab == GalleryTab.STARRED -> SelectionBar(starredFeedNow, selection)
+            selection.isNotEmpty() -> IndexSelectionBar(rowsShown, selection)
+            else -> TopAppBar(
                 title = {
                     if (searching) {
                         OutlinedTextField(
                             value = queryInput,
                             onValueChange = { queryInput = it },
-                            placeholder = { Text("Search names and captions") },
+                            placeholder = { Text("Names, captions or chats") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -136,311 +411,318 @@ fun GalleryScreen() {
                             query = ""
                         }) { Icon(Icons.Filled.Close, "Close search") }
                     } else {
-                        IconButton(onClick = { searching = true }) { Icon(Icons.Filled.Search, "Search") }
-                        IconButton(onClick = { feed.refresh() }) { Icon(Icons.Filled.Refresh, "Refresh") }
+                        IconButton(onClick = {
+                            searching = true
+                            if (tab == GalleryTab.ALBUMS || tab == GalleryTab.STARRED) tabName = GalleryTab.PHOTOS.name
+                        }) { Icon(Icons.Filled.Search, "Search") }
+                        if (tab == GalleryTab.PHOTOS || tab == GalleryTab.VIDEOS) {
+                            IconButton(onClick = { showOptions = true }) { Icon(Icons.Filled.Tune, "Sort and view") }
+                        }
                         SettingsAction()
                     }
                 },
             )
         }
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            GalleryView.entries.forEach { v ->
-                FilterChip(
-                    selected = v == view,
-                    onClick = {
-                        viewName = v.name
-                        selection.clear()
+        GalleryTabs(tab) {
+            tabName = it.name
+            selection.clear()
+        }
+        when (tab) {
+            GalleryTab.PHOTOS, GalleryTab.VIDEOS -> {
+                val photos = tab == GalleryTab.PHOTOS
+                val types = when {
+                    photos && opts.originals -> GType.PHOTOS.toList()
+                    photos -> listOf(GType.PHOTO)
+                    opts.originals -> GType.VIDEOS.toList()
+                    else -> listOf(GType.VIDEO)
+                }
+                val chips = remember(albums, chats, chosen, photos) {
+                    albums.asSequence()
+                        .filter { if (photos) it.photos > 0 else it.videos > 0 }
+                        .filter { chosen.isEmpty() || it.chatId in chosen }
+                        .take(16)
+                        .map { ChatChipData(it.chatId, Tg.chatTitle(it.chatId), chats[it.chatId]) }
+                        .toList()
+                }
+                if (!searching || query.isBlank()) {
+                    ChatStrip(chips, chatFilter, chosen.size, onSelect = { chatFilter = it }, onChoose = { showChooser = true })
+                }
+                val searchChats = remember(query, chats) {
+                    val q = query.trim().lowercase()
+                    if (q.length < 2) emptySet() else chats.values.filter { Tg.chatTitle(it.id).lowercase().contains(q) }.map { it.id }.toSet()
+                }
+                val q = GalleryQuery(
+                    types = types,
+                    chats = chatFilter?.let { setOf(it) } ?: chosen.ifEmpty { null },
+                    hidden = hidden,
+                    search = query,
+                    searchChats = searchChats,
+                    sort = opts.sort,
+                )
+                val today = remember { LocalDate.now() }
+                val showOnThisDay = photos && chatFilter == null && query.isBlank() && opts.sort == Sort.NEWEST
+                val onThisDay by produceState(RowSet.EMPTY, showOnThisDay, hidden, debouncedVersion()) {
+                    value = if (!showOnThisDay) {
+                        RowSet.EMPTY
+                    } else {
+                        withContext(Dispatchers.IO) {
+                            val before = today.minusDays(300).atStartOfDay(ZoneId.systemDefault()).toEpochSecond().toInt()
+                            GalleryDb.onThisDay(today.format(DateTimeFormatter.ofPattern("MM-dd")), before, hidden)
+                        }
+                    }
+                }
+                LaunchedEffect(onThisDay) { TileCache.ensure(onThisDay, 0, onThisDay.size) }
+                val sortNote = !opts.sort.byDate || opts.sort == Sort.OLDEST
+                val lead: (@Composable () -> Unit)? = if (onThisDay.size > 0 || (sortNote && !status.complete) || query.isNotBlank()) {
+                    {
+                        Column {
+                            if (query.isNotBlank()) {
+                                GalleryNote("Results from your index. Telegram can also search older messages.", "Search Telegram") {
+                                    Nav.go(Screen.MediaSearch(query))
+                                }
+                            }
+                            if (sortNote && !status.complete) {
+                                GalleryNote(
+                                    "This order covers the ${"%,d".format(status.photos + status.videos)} items indexed so far.",
+                                    if (Prefs.indexEverything.value) null else "Index everything",
+                                ) {
+                                    Prefs.indexEverything.value = true
+                                    IndexSync.nudge()
+                                }
+                            }
+                            if (onThisDay.size > 0) {
+                                OnThisDayRow(onThisDay, today, { TileCache[it] }) { i ->
+                                    val list = (0 until onThisDay.size).mapNotNull { TileCache[onThisDay.key(it)] }
+                                    val at = list.indexOfFirst { it.key == onThisDay.key(i) }
+                                    if (at >= 0) openViewer(list, at)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    null
+                }
+                IndexGallery(
+                    query = q,
+                    opts = opts,
+                    selection = selection,
+                    onRows = { rowsShown = it },
+                    lead = lead,
+                    empty = {
+                        when {
+                            query.isNotBlank() -> EmptyState(
+                                Icons.Filled.Search,
+                                "Nothing found",
+                                "No ${if (photos) "photos" else "videos"} with these words in the index.",
+                                action = "Search Telegram",
+                            ) { Nav.go(Screen.MediaSearch(query)) }
+                            chatFilter != null || chosen.isNotEmpty() -> EmptyState(
+                                Icons.Filled.PhotoLibrary,
+                                "Nothing here",
+                                "These chats have no ${if (photos) "photos" else "videos"} yet.",
+                            )
+                            else -> EmptyState(
+                                Icons.Filled.PhotoLibrary,
+                                "Nothing here yet",
+                                "${if (photos) "Photos" else "Videos"} from your chats and channels show up here, newest first.",
+                            )
+                        }
                     },
-                    label = { Text(v.label) },
-                    leadingIcon = if (v == GalleryView.STARRED) ({ Icon(Icons.Filled.Star, null, Modifier.size(16.dp)) }) else null,
+                    state = rememberSaveable(q.types, q.chats, q.search, q.sort, saver = LazyGridState.Saver) { LazyGridState() },
                 )
             }
+            GalleryTab.ALBUMS -> {
+                val albumSort by Prefs.albumSort.flow.collectAsState()
+                val data = remember(albums, chats, albumSort) {
+                    sortAlbums(
+                        albums.map { AlbumData(it.chatId, Tg.chatTitle(it.chatId), chats[it.chatId], it.photos, it.videos, it.lastDate, it.coverChat, it.coverMsg) },
+                        albumSort,
+                    )
+                }
+                val state = rememberLazyGridState()
+                LaunchedEffect(data, state) {
+                    snapshotFlow { (state.firstVisibleItemIndex) to (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) }
+                        .distinctUntilChanged()
+                        .collectLatest { (a, b) ->
+                            val from = (a - 10).coerceAtLeast(0)
+                            val to = (b + 24).coerceAtMost(data.size)
+                            if (from < to) TileCache.ensureKeys(data.subList(from, to).map { it.coverChat to it.coverMsg })
+                        }
+                }
+                if (data.isEmpty()) {
+                    Column(Modifier.fillMaxSize()) {
+                        EmptyState(Icons.Filled.PhotoLibrary, "No albums yet", "Every chat with photos or videos becomes an album here.")
+                        IndexStatusLine(status)
+                    }
+                } else {
+                    AlbumsContent(
+                        albums = data,
+                        sort = albumSort,
+                        onSort = { Prefs.albumSort.value = it },
+                        coverFor = { TileCache[it.coverKey] },
+                        onOpen = { Nav.go(Screen.Album(it.chatId)) },
+                        state = state,
+                        footer = { IndexStatusLine(status) },
+                    )
+                }
+            }
+            GalleryTab.STARRED -> MediaGrid(
+                feed = starredFeedNow,
+                selection = selection,
+                empty = { EmptyState(Icons.Filled.StarBorder, "No starred photos", "Tap the star on a photo or video to keep it here.") },
+            )
         }
-        MediaGrid(
-            feed = feed,
+    }
+
+    if (showOptions) {
+        ModalBottomSheet(onDismissRequest = { showOptions = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            GalleryOptionsContent(opts, videos = tab == GalleryTab.VIDEOS) { saveGalleryOptions(it) }
+        }
+    }
+    if (showChooser) {
+        val picks = remember(albums, chats) {
+            albums.map { ChatPick(it.chatId, Tg.chatTitle(it.chatId), chats[it.chatId], it.photos, it.videos) }
+                .sortedBy { it.title.lowercase() }
+        }
+        ModalBottomSheet(onDismissRequest = { showChooser = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            ChatChooserContent(
+                chats = picks,
+                chosen = chosen,
+                onToggle = { id ->
+                    val now = Prefs.galleryChats.value.toMutableSet()
+                    if (!now.remove(id.toString())) now.add(id.toString())
+                    Prefs.galleryChats.value = now
+                    chatFilter = null
+                },
+                onShowAll = {
+                    Prefs.galleryChats.value = emptySet()
+                    chatFilter = null
+                },
+                onDone = { showChooser = false },
+            )
+        }
+    }
+}
+
+/** One chat as an album: all its photos and videos from the index, completed in the background while open. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AlbumScreen(chatId: Long) {
+    var kind by rememberSaveable { mutableIntStateOf(0) }
+    var showOptions by remember { mutableStateOf(false) }
+    var finding by remember { mutableStateOf(true) }
+    val opts = rememberGalleryOptions()
+    val chats by Tg.chats.collectAsState()
+    val selection = remember { mutableStateListOf<String>() }
+    var rowsShown by remember { mutableStateOf(RowSet.EMPTY) }
+    val version = debouncedVersion()
+    val album by produceState<AlbumRow?>(null, version) {
+        value = withContext(Dispatchers.IO) { GalleryDb.albums(emptySet(), only = setOf(chatId)).firstOrNull() }
+    }
+    LaunchedEffect(chatId) {
+        finding = true
+        try {
+            IndexSync.completeChat(chatId)
+        } finally {
+            finding = false
+        }
+    }
+    BackHandler(enabled = selection.isNotEmpty()) { selection.clear() }
+    val title = Tg.chatTitle(chatId)
+    Column(Modifier.fillMaxSize()) {
+        if (selection.isNotEmpty()) {
+            IndexSelectionBar(rowsShown, selection)
+        } else {
+            TopAppBar(
+                navigationIcon = { IconButton(onClick = { Nav.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        MiniAvatar(title, chats[chatId], 34.dp)
+                        Column(Modifier.padding(start = 10.dp)) {
+                            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            album?.let { a ->
+                                Text(
+                                    com.cvlvky.cloudroll.gallery.GalleryWords.albumCounts(a.photos, a.videos),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { showOptions = true }) { Icon(Icons.Filled.Tune, "Sort and view") }
+                    IconButton(onClick = { Nav.go(Screen.ChatMedia(chatId)) }) { Icon(Icons.Filled.Chat, "Everything in this chat") }
+                },
+            )
+        }
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("All", "Photos", "Videos").forEachIndexed { i, label ->
+                FilterChip(selected = kind == i, onClick = {
+                    kind = i
+                    selection.clear()
+                }, label = { Text(label) })
+            }
+        }
+        if (finding) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        val types = when (kind) {
+            1 -> if (opts.originals) GType.PHOTOS.toList() else listOf(GType.PHOTO)
+            2 -> if (opts.originals) GType.VIDEOS.toList() else listOf(GType.VIDEO)
+            else -> if (opts.originals) GType.ALL.toList() else listOf(GType.PHOTO, GType.VIDEO)
+        }
+        val q = GalleryQuery(types = types, chats = setOf(chatId), sort = if (opts.sort == Sort.LONGEST && kind != 2) Sort.NEWEST else opts.sort)
+        IndexGallery(
+            query = q,
+            opts = opts,
             selection = selection,
+            onRows = { rowsShown = it },
+            lead = null,
             empty = {
-                when {
-                    view == GalleryView.STARRED -> EmptyState(Icons.Filled.StarBorder, "No starred photos", "Tap the star on a photo or video to keep it here.")
-                    query.isBlank() -> EmptyState(Icons.Filled.PhotoLibrary, "Nothing here yet", "Photos and videos from your chats and channels show up here, newest first.")
-                    else -> EmptyState(Icons.Filled.Search, "Nothing found", "Try other words.")
+                if (finding) {
+                    Text("Looking through this chat…", modifier = Modifier.padding(24.dp))
+                } else {
+                    EmptyState(Icons.Filled.PhotoLibrary, "Nothing here", "This chat has no photos or videos.")
                 }
             },
         )
     }
+    if (showOptions) {
+        ModalBottomSheet(onDismissRequest = { showOptions = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            GalleryOptionsContent(opts, videos = kind == 2) { saveGalleryOptions(it) }
+        }
+    }
 }
 
-/** Starred items, read back from Telegram by their chat and message ids. */
-private fun starredFeed(keys: Set<String>): Feed = Feed { _ ->
-    val items = keys.mapNotNull { k ->
-        val parts = k.split(':')
-        val chat = parts.getOrNull(0)?.toLongOrNull()
-        val msg = parts.getOrNull(1)?.toLongOrNull()
-        if (chat == null || msg == null) null else Repo.media(chat, msg)
-    }.sortedByDescending { it.date }
-    Page(items, null)
-}
-
-/** The bar shown while items are selected: star, save, share. */
+/** Telegram's own search over photos and videos, for what the index has not reached yet. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SelectionBar(feed: Feed, selection: SnapshotStateList<String>) {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val starred by Prefs.starred.flow.collectAsState()
-    val chosen = feed.items.filter { it.key in selection }
-    val allStarred = chosen.isNotEmpty() && chosen.all { it.key in starred }
-    TopAppBar(
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-        navigationIcon = { IconButton(onClick = { selection.clear() }) { Icon(Icons.Filled.Close, "Clear selection") } },
-        title = { Text("${selection.size} selected") },
-        actions = {
-            IconButton(onClick = {
-                selection.clear()
-                selection.addAll(feed.items.map { it.key })
-            }) { Icon(Icons.Filled.SelectAll, "Select all") }
-            IconButton(onClick = { Prefs.setStarred(chosen.map { it.key }, !allStarred) }) {
-                Icon(if (allStarred) Icons.Filled.Star else Icons.Filled.StarBorder, if (allStarred) "Unstar" else "Star")
-            }
-            IconButton(onClick = {
-                val ok = chosen.filter { it.canSave }
-                chosen.groupBy { it.chatId }.forEach { (chatId, list) ->
-                    SaveEngine.enqueue(ctx, list.filter { it.canSave }, Tg.chatTitle(chatId))
-                }
-                toast(ctx, if (ok.size == chosen.size) "Saving ${ok.size} to your phone" else "Saving ${ok.size}; ${chosen.size - ok.size} can't be saved")
-                selection.clear()
-            }) { Icon(Icons.Filled.Download, "Save to phone") }
-            IconButton(onClick = {
-                val list = chosen.filter { it.canSave }
-                if (list.isEmpty()) {
-                    toast(ctx, "These chats don't allow sharing")
-                } else {
-                    toast(ctx, "Getting ${list.size} files…")
-                    scope.launch {
-                        val paths = list.mapNotNull { m -> Tg.localPath(m.file, 16)?.let { it to m.mime } }
-                        shareMany(ctx, paths)
-                    }
-                    selection.clear()
-                }
-            }) { Icon(Icons.Filled.Share, "Share") }
-        },
-    )
-}
-
-/** Shares several downloaded Telegram files at once. */
-fun shareMany(ctx: Context, files: List<Pair<String, String>>) {
-    if (files.isEmpty()) {
-        toast(ctx, "Download failed")
-        return
-    }
-    if (files.size == 1) {
-        shareFile(ctx, files[0].first, files[0].second)
-        return
-    }
-    try {
-        val uris = ArrayList<Uri>(files.map { FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", File(it.first)) })
-        val types = files.map { it.second.substringBefore('/') }.distinct()
-        val i = Intent(Intent.ACTION_SEND_MULTIPLE)
-            .setType(if (types.size == 1) "${types[0]}/*" else "*/*")
-            .putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        ctx.startActivity(Intent.createChooser(i, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    } catch (e: Exception) {
-        toast(ctx, "Could not share these files")
+fun MediaSearchScreen(query: String) {
+    val feed = remember(query) { Feeds.all(MediaFilter.ALL, query) }
+    val selection = remember { mutableStateListOf<String>() }
+    BackHandler(enabled = selection.isNotEmpty()) { selection.clear() }
+    Column(Modifier.fillMaxSize()) {
+        if (selection.isNotEmpty()) {
+            SelectionBar(feed, selection)
+        } else {
+            TopAppBar(
+                navigationIcon = { IconButton(onClick = { Nav.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                title = { Text("“$query” in Telegram", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            )
+        }
+        MediaGrid(
+            feed = feed,
+            selection = selection,
+            empty = { EmptyState(Icons.Filled.Search, "Nothing found", "Telegram found no photos or videos with these words.") },
+        )
     }
 }
 
-private data class DayHeader(val label: String, val day: Long)
-
-/**
- * A grid of photos and videos with a header for each day. Pinch to change how many fit in a row;
- * press and hold to select. Loads more as it scrolls.
- */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-fun MediaGrid(
-    feed: Feed,
-    empty: @Composable () -> Unit,
-    header: (@Composable () -> Unit)? = null,
-    selection: SnapshotStateList<String>? = null,
-    state: LazyGridState = rememberLazyGridState(),
-) {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val columns by Prefs.gridColumns.flow.collectAsState()
-    val starred by Prefs.starred.flow.collectAsState()
-    LaunchedEffect(feed) { if (feed.items.isEmpty()) feed.loadMore() }
-    LaunchedEffect(feed, state) {
-        snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { last ->
-            if (last >= state.layoutInfo.totalItemsCount - 30) feed.loadMore()
-        }
-    }
-    val rows by remember(feed) {
-        derivedStateOf {
-            val out = ArrayList<Any>()
-            var lastDay = Long.MIN_VALUE
-            feed.items.forEachIndexed { i, m ->
-                val day = Fmt.dayKey(m.date)
-                if (day != lastDay) {
-                    out.add(DayHeader(Fmt.day(m.date), day))
-                    lastDay = day
-                }
-                out.add(i)
-            }
-            out
-        }
-    }
-    var menuFor by remember { mutableStateOf<TgMedia?>(null) }
-    val selecting = selection != null && selection.isNotEmpty()
-    Box(
-        Modifier
-            .fillMaxSize()
-            .pointerInput(Unit) {
-                // Two fingers pinch the grid bigger or smaller; one finger still scrolls.
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    var zoom = 1f
-                    do {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        if (event.changes.count { it.pressed } >= 2) {
-                            zoom *= event.calculateZoom()
-                            if (zoom > 1.3f) {
-                                Prefs.gridColumns.value = (Prefs.gridColumns.value - 1).coerceAtLeast(2)
-                                zoom = 1f
-                            } else if (zoom < 0.77f) {
-                                Prefs.gridColumns.value = (Prefs.gridColumns.value + 1).coerceAtMost(7)
-                                zoom = 1f
-                            }
-                            event.changes.forEach { it.consume() }
-                        }
-                    } while (event.changes.any { it.pressed })
-                }
-            },
-    ) {
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(columns.coerceIn(2, 7)),
-            state = state,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(2.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            if (header != null) item(span = { GridItemSpan(maxLineSpan) }) { header() }
-            items(
-                rows.size,
-                key = { i -> rows[i].let { r -> if (r is DayHeader) "h:${r.day}" else feed.items[r as Int].key } },
-                span = { i -> if (rows[i] is DayHeader) GridItemSpan(maxLineSpan) else GridItemSpan(1) },
-            ) { i ->
-                val r = rows[i]
-                if (r is DayHeader) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = selection != null) {
-                                // Tap a day to select (or unselect) all of it.
-                                val keys = feed.items.filter { Fmt.dayKey(it.date) == r.day }.map { it.key }
-                                if (selection != null) {
-                                    if (keys.all { it in selection }) selection.removeAll(keys) else keys.forEach { if (it !in selection) selection.add(it) }
-                                }
-                            }
-                            .padding(start = 10.dp, top = 14.dp, bottom = 6.dp, end = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(r.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                        if (selecting) Text("Select day", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                    }
-                } else {
-                    val index = r as Int
-                    val m = feed.items[index]
-                    val selected = selection != null && m.key in selection
-                    Box {
-                        MediaTile(
-                            m,
-                            Modifier
-                                .aspectRatio(1f)
-                                .then(if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.primary) else Modifier)
-                                .combinedClickable(
-                                    onClick = {
-                                        when {
-                                            selecting -> if (selected) selection?.remove(m.key) else selection?.add(m.key)
-                                            m.isImage || m.isVideo -> openViewer(feed.items.toList(), index)
-                                            else -> menuFor = m
-                                        }
-                                    },
-                                    onLongClick = {
-                                        if (selection != null) {
-                                            if (selected) selection.remove(m.key) else selection.add(m.key)
-                                        } else {
-                                            menuFor = m
-                                        }
-                                    },
-                                ),
-                        )
-                        if (m.key in starred) {
-                            Icon(
-                                Icons.Filled.Star,
-                                "Starred",
-                                tint = Color(0xFFFFC107),
-                                modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(16.dp),
-                            )
-                        }
-                        if (selecting) {
-                            Icon(
-                                if (selected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
-                                null,
-                                tint = if (selected) MaterialTheme.colorScheme.primary else Color.White,
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(4.dp)
-                                    .size(22.dp)
-                                    .background(if (selected) Color.White else Color.Black.copy(alpha = 0.25f), CircleShape),
-                            )
-                        }
-                        DropdownMenu(expanded = menuFor?.key == m.key, onDismissRequest = { menuFor = null }) {
-                            Text(
-                                m.displayName,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                "${Tg.chatTitle(m.chatId)} · ${Fmt.size(m.size)}",
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            DropdownMenuItem(text = { Text("Open the chat") }, onClick = {
-                                menuFor = null
-                                Nav.go(Screen.ChatMedia(m.chatId))
-                            })
-                            DropdownMenuItem(text = { Text(if (m.canSave) "Save to phone" else "Saving is turned off in this chat") }, enabled = m.canSave, onClick = {
-                                menuFor = null
-                                SaveEngine.enqueue(ctx, listOf(m), Tg.chatTitle(m.chatId))
-                                toast(ctx, "Saving to your phone")
-                            })
-                            DropdownMenuItem(text = { Text("Open with another app") }, enabled = m.canSave, onClick = {
-                                menuFor = null
-                                scope.launch {
-                                    toast(ctx, "Downloading…")
-                                    val p = Tg.localPath(m.file, 16)
-                                    if (p != null) openFile(ctx, p, m.mime) else toast(ctx, "Download failed")
-                                }
-                            })
-                        }
-                    }
-                }
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                when {
-                    feed.loading -> Loading()
-                    feed.error != null -> EmptyState(Icons.Filled.Refresh, "Couldn't load", feed.error.orEmpty(), action = "Try again") { feed.loadMore() }
-                    feed.done && feed.items.isEmpty() -> empty()
-                }
-            }
-        }
-    }
+/** Opens a list of Telegram items in the viewer once their messages are loaded. */
+suspend fun openViewerFor(pairs: List<Pair<Long, Long>>, key: String) {
+    val list: List<TgMedia> = TileCache.resolve(pairs)
+    val at = list.indexOfFirst { it.key == key }
+    if (at >= 0) openViewer(list, at)
 }

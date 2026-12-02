@@ -7,6 +7,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.PhotoLibrary
 import com.cvlvky.cloudroll.data.Db
 import androidx.compose.material.icons.filled.PictureInPicture
 import androidx.compose.material.icons.filled.History
@@ -92,6 +96,12 @@ fun SettingsScreen() {
     val resume by Prefs.resumeVideos.flow.collectAsState()
     val pip by Prefs.pip.flow.collectAsState()
     val grid by Prefs.gridColumns.flow.collectAsState()
+    val indexStatus by com.cvlvky.cloudroll.gallery.IndexSync.status.collectAsState()
+    val indexAll by Prefs.indexEverything.flow.collectAsState()
+    val originals by Prefs.galleryOriginals.flow.collectAsState()
+    val chatBadges by Prefs.chatBadges.flow.collectAsState()
+    val galleryChats by Prefs.galleryChats.flow.collectAsState()
+    var confirmRebuild by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { cache = Tg.cacheSize() }
 
     Column(Modifier.fillMaxSize()) {
@@ -143,6 +153,42 @@ fun SettingsScreen() {
             }
 
             SectionLabel("Photos and videos")
+            ActionRow(
+                Icons.Filled.PhotoLibrary,
+                "Gallery index",
+                com.cvlvky.cloudroll.gallery.GalleryWords.count(indexStatus.photos, "photo", "photos") + " and " +
+                    com.cvlvky.cloudroll.gallery.GalleryWords.count(indexStatus.videos, "video", "videos") + " on this phone, so the gallery opens at once. " +
+                    when {
+                        indexStatus.complete -> "Everything is indexed."
+                        indexStatus.running -> "Finding older ones now."
+                        else -> indexStatus.paused ?: "Older ones are added on Wi-Fi."
+                    } + " Tap to rebuild it.",
+            ) { confirmRebuild = true }
+            SwitchRow(
+                Icons.Filled.CloudSync,
+                "Index everything",
+                "Keep going past the newest ${"%,d".format(com.cvlvky.cloudroll.gallery.IndexSync.BACKGROUND_CAP)} photos and videos, on Wi-Fi. Needed to sort your whole history",
+                indexAll,
+            ) {
+                Prefs.indexEverything.value = it
+                com.cvlvky.cloudroll.gallery.IndexSync.nudge()
+            }
+            ActionRow(
+                Icons.Filled.Forum,
+                "Chats in the gallery",
+                if (galleryChats.isEmpty()) "Every chat. Choose chats from the gallery's chat row" else "${galleryChats.size} chosen. Change them from the gallery's chat row",
+            ) {
+                if (galleryChats.isNotEmpty()) {
+                    Prefs.galleryChats.value = emptySet()
+                    toast(ctx, "The gallery shows every chat again")
+                }
+            }
+            SwitchRow(Icons.Filled.Description, "Include originals sent as files", "HEIC, RAW, PNG, JPEG XL photos and MKV or MOV videos sent as documents", originals) {
+                Prefs.galleryOriginals.value = it
+            }
+            SwitchRow(Icons.Filled.AccountCircle, "Show the chat on each photo", "A small chat picture in the corner of every tile", chatBadges) {
+                Prefs.chatBadges.value = it
+            }
             ActionRow(Icons.Filled.GridView, "Photos in a row", "$grid. You can also pinch the grid with two fingers") { gridDialog = true }
             SwitchRow(Icons.Filled.History, "Resume videos", "Start videos where you stopped, and list them in Continue watching", resume) {
                 Prefs.resumeVideos.value = it
@@ -294,6 +340,22 @@ fun SettingsScreen() {
             Prefs.gridColumns.value = options[it]
             gridDialog = false
         }
+    }
+    if (confirmRebuild) {
+        AlertDialog(
+            onDismissRequest = { confirmRebuild = false },
+            title = { Text("Rebuild the gallery index?") },
+            text = { Text("CloudRoll forgets its list of your photos and videos and builds it again from Telegram. Nothing is deleted from Telegram or your phone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmRebuild = false
+                    com.cvlvky.cloudroll.gallery.IndexSync.rebuild()
+                    com.cvlvky.cloudroll.gallery.TileCache.clear()
+                    toast(ctx, "Rebuilding the index")
+                }) { Text("Rebuild") }
+            },
+            dismissButton = { TextButton(onClick = { confirmRebuild = false }) { Text("Cancel") } },
+        )
     }
     if (confirmLogout) {
         AlertDialog(

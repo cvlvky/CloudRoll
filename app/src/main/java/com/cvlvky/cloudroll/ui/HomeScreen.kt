@@ -87,6 +87,8 @@ fun MainApp() {
                         Screen.Settings -> SettingsScreen()
                         is Screen.Movie -> MovieScreen(top.id, top.title, top.year)
                         is Screen.TgSearch -> TgSearchScreen(top.query)
+                        is Screen.Album -> AlbumScreen(top.chatId)
+                        is Screen.MediaSearch -> MediaSearchScreen(top.query)
                     }
                 }
             }

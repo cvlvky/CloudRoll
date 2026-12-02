@@ -86,6 +86,16 @@ object Prefs {
 
     // Gallery and viewer
     val gridColumns = int("grid_columns", 4)
+
+    // Gallery
+    val gallerySort = int("gallery_sort", 0)
+    val galleryGroup = int("gallery_group", 0)
+    val galleryOriginals = bool("gallery_originals", true)
+    val chatBadges = bool("chat_badges", false)
+    /** Chats the gallery shows; empty means every chat. */
+    val galleryChats = strings("gallery_chats")
+    val albumSort = int("album_sort", 0)
+    val indexEverything = bool("index_everything", false)
     val starred = strings("starred")
     val resumeVideos = bool("resume_videos", true)
     val pip = bool("pip", true)
@@ -130,5 +140,6 @@ object Prefs {
         favourites.value = emptySet()
         hiddenChats.value = emptySet()
         starred.value = emptySet()
+        galleryChats.value = emptySet()
     }
 }

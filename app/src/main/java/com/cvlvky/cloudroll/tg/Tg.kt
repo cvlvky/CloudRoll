@@ -8,6 +8,8 @@ import androidx.compose.runtime.Immutable
 import com.cvlvky.cloudroll.BuildConfig
 import com.cvlvky.cloudroll.data.Db
 import com.cvlvky.cloudroll.data.Prefs
+import com.cvlvky.cloudroll.gallery.IndexSync
+import com.cvlvky.cloudroll.gallery.TileCache
 import dev.g000sha256.tdl.TdlClient
 import dev.g000sha256.tdl.TdlResult
 import dev.g000sha256.tdl.dto.AuthenticationCodeType
@@ -153,6 +155,7 @@ object Tg {
         appContext = context.applicationContext
         Prefs.init(appContext)
         Db.init(appContext)
+        IndexSync.init(appContext)
         start()
     }
 
@@ -207,13 +210,23 @@ object Tg {
             c.chatHasProtectedContentUpdates.collect { u -> editChat(u.chatId) { it.copy(isProtected = u.hasProtectedContent) } }
         }
         launch(start = CoroutineStart.UNDISPATCHED) {
-            c.messageSendSucceededUpdates.collect { u -> sendResults.emit(SendResult(u.oldMessageId, u.message.id, null)) }
+            c.messageSendSucceededUpdates.collect { u ->
+                sendResults.emit(SendResult(u.oldMessageId, u.message.id, null))
+                IndexSync.onMessage(u.message)
+            }
         }
         launch(start = CoroutineStart.UNDISPATCHED) {
             c.messageSendFailedUpdates.collect { u -> sendResults.emit(SendResult(u.oldMessageId, 0L, u.error.message)) }
         }
         launch(start = CoroutineStart.UNDISPATCHED) {
             c.connectionStateUpdates.collect { u -> _online.value = u.state is ConnectionStateReady }
+        }
+        // New and deleted photos and videos keep the gallery index current while the app is open.
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            c.newMessageUpdates.collect { u -> IndexSync.onMessage(u.message) }
+        }
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            c.deleteMessagesUpdates.collect { u -> if (u.isPermanent && !u.fromCache) IndexSync.onDeleted(u.chatId, u.messageIds) }
         }
         // The first request wakes TDLib up; it answers with the sign-in state.
         c.setLogVerbosityLevel(newVerbosityLevel = 1)
@@ -254,6 +267,7 @@ object Tg {
             }
             is AuthorizationStateLoggingOut -> _auth.value = Auth.LoggingOut
             is AuthorizationStateClosed -> {
+                IndexSync.stop()
                 _chats.value = emptyMap()
                 _me.value = null
                 allChatsLoaded = false
@@ -294,6 +308,7 @@ object Tg {
         tellNetworkType()
         c.loadChats(chatList = ChatListMain(), limit = 100)
         scope.launch { trimCache() }
+        IndexSync.start()
     }
 
     // ---- Sign in ----
@@ -383,6 +398,8 @@ object Tg {
         Prefs.clearAccountData()
         Db.clearBackups()
         Db.clearSaved()
+        IndexSync.forgetAccount()
+        TileCache.clear()
         scope.launch { c.logOut() }
     }
 

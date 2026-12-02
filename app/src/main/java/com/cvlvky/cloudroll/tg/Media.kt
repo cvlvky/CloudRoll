@@ -39,10 +39,18 @@ data class TgMedia(
     val key: String get() = "$chatId:$messageId"
 
     /** Plays as a video in the viewer (videos, GIFs, and video files sent as documents). */
-    val isVideo: Boolean get() = kind == Kind.VIDEO || kind == Kind.GIF || (kind == Kind.FILE && mime.startsWith("video/"))
+    val isVideo: Boolean
+        get() = kind == Kind.VIDEO || kind == Kind.GIF ||
+            (kind == Kind.FILE && com.cvlvky.cloudroll.gallery.Formats.fileType(mime, fileName) == com.cvlvky.cloudroll.gallery.GType.VIDEO_FILE)
 
-    /** Shows as a picture in the viewer (photos, and image files sent as documents). */
-    val isImage: Boolean get() = kind == Kind.PHOTO || (kind == Kind.FILE && mime.startsWith("image/") && !mime.contains("svg"))
+    /** Shows as a picture in the viewer (photos, and image files sent as documents, RAW and SVG included). */
+    val isImage: Boolean
+        get() = kind == Kind.PHOTO ||
+            (kind == Kind.FILE && com.cvlvky.cloudroll.gallery.Formats.fileType(mime, fileName) == com.cvlvky.cloudroll.gallery.GType.IMAGE_FILE)
+
+    /** The file format for badges and details ("" for Telegram's own photos and videos). */
+    val format: String
+        get() = if (kind == Kind.FILE) com.cvlvky.cloudroll.gallery.Formats.formatOf(mime, fileName) else ""
 
     /** Plays in the music player. */
     val isAudio: Boolean get() = kind == Kind.AUDIO || kind == Kind.VOICE || (kind == Kind.FILE && mime.startsWith("audio/"))
@@ -137,8 +145,24 @@ fun guessMime(name: String): String = when (name.substringAfterLast('.', "").low
     "jpg", "jpeg" -> "image/jpeg"
     "png" -> "image/png"
     "webp" -> "image/webp"
-    "heic", "heif" -> "image/heic"
+    "heic", "heif", "hif" -> "image/heic"
+    "avif" -> "image/avif"
+    "jxl" -> "image/jxl"
+    "svg" -> "image/svg+xml"
+    "bmp" -> "image/bmp"
+    "ico" -> "image/x-icon"
+    "tif", "tiff" -> "image/tiff"
+    "dng" -> "image/x-adobe-dng"
+    "cr2" -> "image/x-canon-cr2"
+    "nef" -> "image/x-nikon-nef"
+    "arw" -> "image/x-sony-arw"
+    "orf" -> "image/x-olympus-orf"
+    "rw2" -> "image/x-panasonic-rw2"
+    "raf" -> "image/x-fuji-raf"
     "gif" -> "image/gif"
+    "wmv" -> "video/x-ms-wmv"
+    "flv" -> "video/x-flv"
+    "mpg", "mpeg" -> "video/mpeg"
     "mp3" -> "audio/mpeg"
     "m4a", "aac" -> "audio/mp4"
     "ogg", "oga", "opus" -> "audio/ogg"
