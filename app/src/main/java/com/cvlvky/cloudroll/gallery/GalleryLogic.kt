@@ -87,10 +87,18 @@ object Formats {
         else -> e
     }
 
-    /** The gallery type of a file sent as a document, or null when it isn't a picture or a video. */
-    fun fileType(mime: String, fileName: String): Int? {
+    /** Extensions also used by code files (TypeScript): only big files count as video. */
+    private val AMBIGUOUS_VIDEO = setOf("ts", "mts")
+
+    /**
+     * The gallery type of a file sent as a document, or null when it isn't a picture or a video.
+     * [size] tells a real MPEG-TS video (megabytes) from a TypeScript file with the same extension.
+     */
+    fun fileType(mime: String, fileName: String, size: Long = Long.MAX_VALUE): Int? {
         val m = mime.lowercase(Locale.ROOT)
+        if (m.startsWith("text/") || m.contains("javascript") || m.contains("typescript") || m.contains("json")) return null
         val f = formatOf(mime, fileName)
+        if (f in AMBIGUOUS_VIDEO && size < 512 * 1024) return null
         return when {
             f in IMAGE_EXTS || (m.startsWith("image/") && f != "") -> GType.IMAGE_FILE
             f in VIDEO_EXTS || m.startsWith("video/") -> GType.VIDEO_FILE
@@ -100,6 +108,9 @@ object Formats {
     }
 
     fun isDecodable(format: String) = format.isEmpty() || format in DECODABLE_EXTS
+
+    /** Whether this phone can draw the format: AVIF needs Android 12 (SDK 31). */
+    fun isDecodable(format: String, sdk: Int) = isDecodable(format) && (sdk >= 31 || (format != "avif" && format != "avifs"))
 
     /** The badge on a tile: "RAW" for camera raw files, else the format in capitals. */
     fun badge(format: String): String = when {
@@ -118,6 +129,9 @@ enum class Sort(val label: String) {
     ;
 
     val byDate get() = this == NEWEST || this == OLDEST
+
+    /** Photos have no length: "Longest first", chosen on the Videos tab, falls back to newest. */
+    fun forPhotos(): Sort = if (this == LONGEST) NEWEST else this
 }
 
 enum class Group(val label: String) { DAY("Day"), MONTH("Month"), YEAR("Year") }

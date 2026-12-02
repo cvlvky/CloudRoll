@@ -66,6 +66,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -151,13 +152,13 @@ data class AlbumData(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GalleryTabs(tab: GalleryTab, onTab: (GalleryTab) -> Unit) {
+    // Text only: with icons, four labels do not fit a phone's width ("Starred" was cut off).
     PrimaryTabRow(selectedTabIndex = tab.ordinal) {
         GalleryTab.entries.forEach { t ->
-            LeadingIconTab(
+            Tab(
                 selected = t == tab,
                 onClick = { onTab(t) },
-                text = { Text(t.label, maxLines = 1) },
-                icon = { Icon(t.icon, null, Modifier.size(18.dp)) },
+                text = { Text(t.label, maxLines = 1, softWrap = false) },
             )
         }
     }
@@ -226,7 +227,7 @@ fun ChatStrip(
 /** What a tile shows for a Telegram item: its thumbnail, or for small originals the file itself. */
 fun tilePicture(m: TgMedia): dev.g000sha256.tdl.dto.File? {
     m.thumb?.let { return it }
-    if (m.isImage && m.size in 1..3_000_000 && Formats.isDecodable(m.format)) return m.file
+    if (m.isImage && m.size in 1..3_000_000 && Formats.isDecodable(m.format, android.os.Build.VERSION.SDK_INT)) return m.file
     return null
 }
 
@@ -286,7 +287,8 @@ fun IndexTile(
         val format = rows.formats[i]
         when {
             GType.isVideo(type) -> TileBadge(
-                if (rows.durations[i] > 0) Fmt.duration(rows.durations[i]) else Fmt.size(rows.sizes[i]),
+                (if (rows.durations[i] > 0) Fmt.duration(rows.durations[i]) else Fmt.size(rows.sizes[i])) +
+                    (if (type == GType.VIDEO_FILE && format.isNotEmpty()) " · " + Formats.badge(format) else ""),
                 Icons.Filled.PlayCircle,
                 Modifier.align(Alignment.BottomStart),
             )

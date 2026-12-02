@@ -7,3 +7,6 @@
 -keep class androidx.compose.ui.text.android.AndroidLayoutApi34 { *; }
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+# jxl-coder (JPEG XL) calls into libjxl through JNI by class and method name.
+-keep class com.awxkee.jxlcoder.** { *; }
+-dontwarn com.awxkee.jxlcoder.**

@@ -93,17 +93,28 @@ import java.time.format.DateTimeFormatter
 @Immutable
 data class GridContent(val rows: RowSet, val layout: GridLayout, val group: Group?, val full: Boolean)
 
-/** Recent views, so switching tabs or coming back shows the grid at once. */
+/** Recent views, so switching tabs or coming back shows the grid at once. Emptied with the index. */
 private object RowCache {
+    private var epoch = -1
     private val map = object : LinkedHashMap<GalleryQuery, GridContent>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<GalleryQuery, GridContent>?) = size > 6
     }
 
     @Synchronized
-    fun get(q: GalleryQuery): GridContent? = map[q]
+    fun get(q: GalleryQuery): GridContent? {
+        if (epoch != IndexSync.epoch) {
+            map.clear()
+            epoch = IndexSync.epoch
+        }
+        return map[q]
+    }
 
     @Synchronized
     fun put(q: GalleryQuery, c: GridContent) {
+        if (epoch != IndexSync.epoch) {
+            map.clear()
+            epoch = IndexSync.epoch
+        }
         map[q] = c
     }
 }
@@ -198,8 +209,9 @@ fun IndexGallery(
     val version = debouncedVersion()
     var content by remember(query, group) { mutableStateOf(RowCache.get(query)?.takeIf { it.group == group }) }
     LaunchedEffect(query, group, version) {
-        if (content == null) content = withContext(Dispatchers.IO) { gridOf(GalleryDb.load(query, 240), group, false) }
-        val full = withContext(Dispatchers.IO) { gridOf(GalleryDb.load(query), group, true) }
+        // A database error (storage full) keeps what is shown instead of closing the app.
+        if (content == null) content = withContext(Dispatchers.IO) { runCatching { gridOf(GalleryDb.load(query, 240), group, false) }.getOrNull() }
+        val full = withContext(Dispatchers.IO) { runCatching { gridOf(GalleryDb.load(query), group, true) }.getOrNull() } ?: return@LaunchedEffect
         RowCache.put(query, full)
         content = full
     }
@@ -225,6 +237,7 @@ fun IndexGallery(
     val chats by Tg.chats.collectAsState()
     val selectedSet by remember { derivedStateOf { selection.toHashSet() } }
     val status by IndexSync.status.collectAsState()
+    var autoLoads by remember(query) { mutableIntStateOf(0) }
     Box(Modifier.fillMaxSize().pinchToResize()) {
         IndexGridContent(
             rows = c.rows,
@@ -273,8 +286,14 @@ fun IndexGallery(
                     }
                     footerExtra?.invoke()
                     if (!status.complete && query.chats == null) {
-                        // Reaching the end of what is indexed asks Telegram for older pages.
-                        LaunchedEffect(c.rows.size) { IndexSync.requestOlder() }
+                        // Reaching the end of what is indexed asks Telegram for older pages, a few times
+                        // per visit; a sparse view (few videos) would otherwise walk the whole history.
+                        LaunchedEffect(c.rows.size) {
+                            if (autoLoads < 4) {
+                                autoLoads++
+                                IndexSync.requestOlder()
+                            }
+                        }
                         if (!status.running) TextButton(onClick = { IndexSync.requestOlder(6) }) { Text("Load older photos") }
                     }
                     IndexStatusLine(status)
@@ -283,6 +302,9 @@ fun IndexGallery(
         )
     }
 }
+
+/** Bulk actions stay quick and light: select all takes at most this many. */
+private const val MAX_SELECT = 5_000
 
 /** The bar shown while index items are selected: select all, star, save, share. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -299,7 +321,8 @@ fun IndexSelectionBar(rows: RowSet, selection: SnapshotStateList<String>) {
         actions = {
             IconButton(onClick = {
                 selection.clear()
-                selection.addAll((0 until rows.size).map { rows.key(it) })
+                selection.addAll((0 until minOf(rows.size, MAX_SELECT)).map { rows.key(it) })
+                if (rows.size > MAX_SELECT) toast(ctx, "Selected the first ${"%,d".format(MAX_SELECT)}")
             }) { Icon(Icons.Filled.SelectAll, "Select all") }
             IconButton(onClick = { Prefs.setStarred(selection.toList(), !allStarred) }) {
                 Icon(if (allStarred) Icons.Filled.Star else Icons.Filled.StarBorder, if (allStarred) "Unstar" else "Star")
@@ -337,7 +360,7 @@ fun IndexSelectionBar(rows: RowSet, selection: SnapshotStateList<String>) {
 fun rememberAlbums(hidden: Set<Long>): List<AlbumRow> {
     val version = debouncedVersion()
     val albums by produceState(emptyList<AlbumRow>(), version, hidden) {
-        value = withContext(Dispatchers.IO) { GalleryDb.albums(hidden) }
+        value = withContext(Dispatchers.IO) { runCatching { GalleryDb.albums(hidden) }.getOrDefault(value) }
     }
     return albums
 }
@@ -451,28 +474,29 @@ fun GalleryScreen() {
                     val q = query.trim().lowercase()
                     if (q.length < 2) emptySet() else chats.values.filter { Tg.chatTitle(it.id).lowercase().contains(q) }.map { it.id }.toSet()
                 }
+                val sort = if (photos) opts.sort.forPhotos() else opts.sort
                 val q = GalleryQuery(
                     types = types,
                     chats = chatFilter?.let { setOf(it) } ?: chosen.ifEmpty { null },
                     hidden = hidden,
                     search = query,
                     searchChats = searchChats,
-                    sort = opts.sort,
+                    sort = sort,
                 )
                 val today = remember { LocalDate.now() }
-                val showOnThisDay = photos && chatFilter == null && query.isBlank() && opts.sort == Sort.NEWEST
+                val showOnThisDay = photos && chatFilter == null && query.isBlank() && sort == Sort.NEWEST
                 val onThisDay by produceState(RowSet.EMPTY, showOnThisDay, hidden, debouncedVersion()) {
                     value = if (!showOnThisDay) {
                         RowSet.EMPTY
                     } else {
                         withContext(Dispatchers.IO) {
                             val before = today.minusDays(300).atStartOfDay(ZoneId.systemDefault()).toEpochSecond().toInt()
-                            GalleryDb.onThisDay(today.format(DateTimeFormatter.ofPattern("MM-dd")), before, hidden)
+                            runCatching { GalleryDb.onThisDay(today.format(DateTimeFormatter.ofPattern("MM-dd")), before, hidden) }.getOrDefault(RowSet.EMPTY)
                         }
                     }
                 }
                 LaunchedEffect(onThisDay) { TileCache.ensure(onThisDay, 0, onThisDay.size) }
-                val sortNote = !opts.sort.byDate || opts.sort == Sort.OLDEST
+                val sortNote = !sort.byDate || sort == Sort.OLDEST
                 val lead: (@Composable () -> Unit)? = if (onThisDay.size > 0 || (sortNote && !status.complete) || query.isNotBlank()) {
                     {
                         Column {
@@ -504,7 +528,7 @@ fun GalleryScreen() {
                 }
                 IndexGallery(
                     query = q,
-                    opts = opts,
+                    opts = opts.copy(sort = sort),
                     selection = selection,
                     onRows = { rowsShown = it },
                     lead = lead,
@@ -617,7 +641,7 @@ fun AlbumScreen(chatId: Long) {
     var rowsShown by remember { mutableStateOf(RowSet.EMPTY) }
     val version = debouncedVersion()
     val album by produceState<AlbumRow?>(null, version) {
-        value = withContext(Dispatchers.IO) { GalleryDb.albums(emptySet(), only = setOf(chatId)).firstOrNull() }
+        value = withContext(Dispatchers.IO) { runCatching { GalleryDb.albums(emptySet(), only = setOf(chatId)).firstOrNull() }.getOrNull() }
     }
     LaunchedEffect(chatId) {
         finding = true
@@ -673,10 +697,10 @@ fun AlbumScreen(chatId: Long) {
             2 -> if (opts.originals) GType.VIDEOS.toList() else listOf(GType.VIDEO)
             else -> if (opts.originals) GType.ALL.toList() else listOf(GType.PHOTO, GType.VIDEO)
         }
-        val q = GalleryQuery(types = types, chats = setOf(chatId), sort = if (opts.sort == Sort.LONGEST && kind != 2) Sort.NEWEST else opts.sort)
+        val q = GalleryQuery(types = types, chats = setOf(chatId), sort = if (kind != 2) opts.sort.forPhotos() else opts.sort)
         IndexGallery(
             query = q,
-            opts = opts,
+            opts = opts.copy(sort = q.sort),
             selection = selection,
             onRows = { rowsShown = it },
             lead = null,

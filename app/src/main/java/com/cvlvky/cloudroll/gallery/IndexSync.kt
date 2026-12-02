@@ -2,6 +2,7 @@ package com.cvlvky.cloudroll.gallery
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.util.Log
 import com.cvlvky.cloudroll.data.Prefs
 import com.cvlvky.cloudroll.tg.Kind
 import com.cvlvky.cloudroll.tg.Tg
@@ -15,10 +16,12 @@ import dev.g000sha256.tdl.dto.MessageVideoNote
 import dev.g000sha256.tdl.dto.SearchMessagesFilter
 import dev.g000sha256.tdl.dto.SearchMessagesFilterDocument
 import dev.g000sha256.tdl.dto.SearchMessagesFilterPhotoAndVideo
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -26,17 +29,22 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Fills the media index from Telegram and keeps it up to date.
  *
  * On each start it first fetches what is new since last time (usually one page), then walks back
- * through older photos and videos a page at a time. To spare data and storage it does that in the
- * background on Wi-Fi up to [BACKGROUND_CAP] items and on mobile data up to [MOBILE_CAP]; past that,
- * older pages load when you scroll to the end of the gallery, or all of them with "Index everything".
- * New and deleted messages update the index as they happen.
+ * through older photos and videos a page at a time. To spare data and storage, each pass looks at
+ * up to [BACKGROUND_CAP] messages in the background on Wi-Fi and [MOBILE_CAP] on mobile data; past
+ * that, older pages load when you scroll to the end of the gallery, or all of them with "Index
+ * everything". New and deleted messages update the index as they happen. The index belongs to one
+ * Telegram account: signing in as someone else, or signing out, empties it.
  */
 object IndexSync {
     const val MEDIA = 0
@@ -46,6 +54,8 @@ object IndexSync {
     private const val PAGE = 100
     const val BACKGROUND_CAP = 25_000
     const val MOBILE_CAP = 1_000
+    private const val HEAD_EVERY_MS = 10 * 60_000L
+    private const val TAG = "IndexSync"
 
     data class Status(
         val photos: Int = 0,
@@ -58,15 +68,25 @@ object IndexSync {
         val paused: String? = null,
     )
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val errors = CoroutineExceptionHandler { _, e -> Log.w(TAG, "Index work failed", e) }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + errors)
+    private val lifecycle = Mutex()
     private var job: Job? = null
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
     @Volatile
     private var demandPages = 0
 
+    @Volatile
+    private var lastHeadSync = 0L
+
     /** Where this session's walk back has got to, per stream: the date limit it started with and the next offset. */
-    private val session = HashMap<Int, Pair<Int, String>>()
+    private val session = ConcurrentHashMap<Int, Pair<Int, String>>()
+
+    /** Changes each time the index is emptied, so cached views of the old rows are dropped. */
+    @Volatile
+    var epoch = 0
+        private set
 
     private val _version = MutableStateFlow(0L)
 
@@ -84,25 +104,38 @@ object IndexSync {
         scope.launch { refreshStatus() }
     }
 
-    /** Starts (or resumes) the background pass once signed in. Safe to call any number of times. */
-    @Synchronized
-    fun start() {
-        if (!::appContext.isInitialized || job?.isActive == true) return
-        job = scope.launch {
-            try {
-                run()
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                _status.value = _status.value.copy(running = false, paused = "Paused after an error. It will try again later.")
+    /**
+     * Signed in as [userId]: empties an index built for another account, then starts the pass.
+     * Called by TDLib's Ready state, before anything is shown.
+     */
+    fun onSignedIn(userId: Long) {
+        if (!::appContext.isInitialized || userId == 0L) return
+        scope.launch {
+            lifecycle.withLock {
+                val owner = Prefs.indexOwner.value
+                if (owner != 0L && owner != userId) {
+                    stopJob()
+                    clearAll()
+                }
+                Prefs.indexOwner.value = userId
+                launchJob()
             }
         }
     }
 
-    @Synchronized
+    /** Starts (or resumes) the background pass for the signed-in account. Safe to call any number of times. */
+    fun start() {
+        if (!::appContext.isInitialized) return
+        scope.launch {
+            lifecycle.withLock {
+                if (Prefs.indexOwner.value != 0L) launchJob()
+            }
+        }
+    }
+
+    /** TDLib closed (restart or sign-out): stop asking it for pages. */
     fun stop() {
-        job?.cancel()
-        job = null
-        session.clear()
+        scope.launch { lifecycle.withLock { stopJob() } }
     }
 
     /** Scrolled to the end of what is indexed: fetch older pages now, whatever the network. */
@@ -120,27 +153,48 @@ object IndexSync {
 
     /** Forgets the whole index and builds it again. */
     fun rebuild() {
-        stop()
         scope.launch {
-            GalleryDb.clear()
-            bump()
-            refreshStatus()
-            start()
+            lifecycle.withLock {
+                stopJob()
+                clearAll()
+                launchJob()
+            }
         }
     }
 
     /** After signing out: nothing of the old account may stay. */
     fun forgetAccount() {
-        stop()
         scope.launch {
-            if (GalleryDb.ready) GalleryDb.clear()
-            bump()
-            _status.value = Status()
+            lifecycle.withLock {
+                stopJob()
+                if (GalleryDb.ready) clearAll()
+                Prefs.indexOwner.value = 0L
+            }
         }
     }
 
     fun bump() {
         _version.value = _version.value + 1
+    }
+
+    private fun launchJob() {
+        if (job?.isActive == true) return
+        job = scope.launch { run() }
+    }
+
+    private suspend fun stopJob() {
+        job?.cancelAndJoin()
+        job = null
+        session.clear()
+    }
+
+    private fun clearAll() {
+        GalleryDb.clear()
+        epoch++
+        lastHeadSync = 0L
+        demandPages = 0
+        _status.value = Status()
+        bump()
     }
 
     // ---- Live updates from TDLib ----
@@ -159,8 +213,7 @@ object IndexSync {
     fun onDeleted(chatId: Long, messageIds: LongArray) {
         if (!GalleryDb.ready || messageIds.isEmpty()) return
         scope.launch {
-            GalleryDb.remove(chatId, messageIds)
-            bump()
+            if (GalleryDb.remove(chatId, messageIds) > 0) bump()
         }
     }
 
@@ -168,7 +221,11 @@ object IndexSync {
 
     private suspend fun run() {
         refreshStatus(running = true)
-        for (s in STREAMS) headSync(s)
+        val now = System.currentTimeMillis()
+        if (now - lastHeadSync > HEAD_EVERY_MS) {
+            for (s in STREAMS) headSync(s)
+            lastHeadSync = now
+        }
         while (currentCoroutineContext().isActive) {
             val pending = STREAMS.filter { !GalleryDb.stream(it).done }
             if (pending.isEmpty()) {
@@ -176,30 +233,30 @@ object IndexSync {
                 return
             }
             val demand = demandPages > 0
-            val reason = pauseReason()
-            if (!demand && reason != null) {
+            val metered = metered()
+            val cap = when {
+                metered -> MOBILE_CAP
+                Prefs.indexEverything.value -> Int.MAX_VALUE
+                else -> BACKGROUND_CAP
+            }
+            val allowed = if (demand) pending else pending.filter { GalleryDb.stream(it).scanned < cap }
+            if (allowed.isEmpty()) {
+                val reason = if (metered) {
+                    "Older photos are indexed on Wi-Fi, or when you scroll to the end."
+                } else {
+                    "The newest ${"%,d".format(Locale.US, BACKGROUND_CAP)} are indexed. Older ones load when you scroll to the end, or turn on Index everything."
+                }
                 refreshStatus(running = false, paused = reason)
                 // Wait for a scroll to the end, a setting change, or a minute (the network may change).
                 withTimeoutOrNull(60_000) { wake.receive() }
                 continue
             }
             refreshStatus(running = true)
-            for (s in pending) {
+            for (s in allowed) {
                 backfillPage(s)
                 delay(if (demand) 120 else 700)
             }
-            if (demand) demandPages--
-        }
-    }
-
-    private fun pauseReason(): String? {
-        val total = GalleryDb.total()
-        val metered = metered()
-        return when {
-            metered && total >= MOBILE_CAP -> "Older photos are indexed on Wi-Fi, or when you scroll to the end."
-            !Prefs.indexEverything.value && total >= BACKGROUND_CAP ->
-                "The newest ${"%,d".format(Locale.US, BACKGROUND_CAP)} are indexed. Older ones load when you scroll to the end, or turn on Index everything."
-            else -> null
+            if (demand) demandPages = (demandPages - 1).coerceAtLeast(0)
         }
     }
 
@@ -219,8 +276,8 @@ object IndexSync {
             val r = search(s, minDate = st.head, maxDate = 0, offset = offset) ?: return
             if (GalleryDb.put(r.messages.mapNotNull(::rowOf)) > 0) bump()
             r.messages.maxOfOrNull { it.date }?.let { newest = maxOf(newest, it) }
+            if (r.nextOffset.isEmpty() || r.nextOffset == offset) break
             offset = r.nextOffset
-            if (offset.isEmpty() || r.messages.isEmpty()) break
             delay(150)
         }
         GalleryDb.saveStream(s, GalleryDb.stream(s).copy(head = newest))
@@ -234,7 +291,8 @@ object IndexSync {
         if (GalleryDb.put(r.messages.mapNotNull(::rowOf)) > 0) bump()
         val oldest = r.messages.minOfOrNull { it.date }
         val newest = r.messages.maxOfOrNull { it.date }
-        val done = r.nextOffset.isEmpty() || r.messages.isEmpty()
+        // The end is an empty next offset. An offset that does not move would loop forever: also the end.
+        val done = r.nextOffset.isEmpty() || (r.messages.isEmpty() && r.nextOffset == offset)
         session[s] = maxDate to r.nextOffset
         GalleryDb.saveStream(
             s,
@@ -242,6 +300,7 @@ object IndexSync {
                 head = maxOf(st.head, newest ?: 0),
                 tail = if (oldest == null) st.tail else if (st.tail == 0) oldest else minOf(st.tail, oldest),
                 done = done,
+                scanned = st.scanned + r.messages.size,
             ),
         )
         if (done) session.remove(s)
@@ -280,11 +339,11 @@ object IndexSync {
      * Makes one chat's album complete: walks back through all its photos, videos and files.
      * Runs while the album is open; it remembers where it got to.
      */
-    suspend fun completeChat(chatId: Long) {
+    suspend fun completeChat(chatId: Long) = withContext(Dispatchers.IO) {
         for (s in STREAMS) {
             var (from, done) = GalleryDb.chatState(chatId, s)
             while (!done && currentCoroutineContext().isActive) {
-                val c = Tg.client ?: return
+                val c = Tg.client ?: return@withContext
                 val r = c.searchChatMessages(
                     chatId = chatId,
                     topicId = null,
@@ -296,14 +355,14 @@ object IndexSync {
                     filter = filterOf(s),
                 )
                 if (r is TdlResult.Failure) {
-                    val wait = GalleryWords.floodWaitSeconds(r.message) ?: return
+                    val wait = GalleryWords.floodWaitSeconds(r.message) ?: return@withContext
                     delay((wait + 1) * 1000L)
                     continue
                 }
                 val found = (r as TdlResult.Success).result
                 if (GalleryDb.put(found.messages.mapNotNull(::rowOf)) > 0) bump()
                 val next = found.nextFromMessageId
-                done = next == 0L || found.messages.isEmpty()
+                done = next == 0L || found.messages.isEmpty() || next == from
                 from = next
                 GalleryDb.saveChatState(chatId, s, from, done)
                 delay(200)
@@ -314,7 +373,8 @@ object IndexSync {
 
     private fun refreshStatus(running: Boolean = _status.value.running, paused: String? = null) {
         if (!GalleryDb.ready) return
-        val counts = GalleryDb.counts()
+        val hidden = Prefs.hiddenChats.value.mapNotNull { it.toLongOrNull() }.toSet()
+        val counts = GalleryDb.counts(hidden)
         val complete = STREAMS.all { GalleryDb.stream(it).done }
         _status.value = Status(counts.photos, counts.videos, counts.oldest, running && !complete, complete, if (complete) null else paused)
     }
@@ -328,7 +388,7 @@ object IndexSync {
         val type = when (media.kind) {
             Kind.PHOTO -> GType.PHOTO
             Kind.VIDEO -> GType.VIDEO
-            Kind.FILE -> Formats.fileType(media.mime, media.fileName) ?: return null
+            Kind.FILE -> Formats.fileType(media.mime, media.fileName, media.size) ?: return null
             else -> return null
         }
         val format = if (GType.isFile(type)) Formats.formatOf(media.mime, media.fileName) else ""

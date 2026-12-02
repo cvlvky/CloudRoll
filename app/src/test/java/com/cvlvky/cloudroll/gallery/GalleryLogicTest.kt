@@ -194,6 +194,42 @@ class GalleryLogicTest {
     }
 
     @Test
+    fun codeFilesAreNotVideos() {
+        assertNull(Formats.fileType("video/mp2t", "index.ts", size = 4_000))
+        assertNull(Formats.fileType("text/plain", "module.mts", size = 9_000_000))
+        assertNull(Formats.fileType("application/typescript", "app.ts"))
+        assertEquals(GType.VIDEO_FILE, Formats.fileType("video/mp2t", "Recording.ts", size = 80_000_000))
+        assertEquals(GType.VIDEO_FILE, Formats.fileType("", "camcorder.mts", size = 2_000_000))
+        assertEquals(GType.IMAGE_FILE, Formats.fileType("image/svg+xml", "icon.svg", size = 1_000))
+    }
+
+    @Test
+    fun avifNeedsAndroid12() {
+        assertFalse(Formats.isDecodable("avif", sdk = 30))
+        assertTrue(Formats.isDecodable("avif", sdk = 31))
+        assertTrue(Formats.isDecodable("heic", sdk = 29))
+        assertFalse(Formats.isDecodable("tiff", sdk = 35))
+    }
+
+    @Test
+    fun photosNeverSortByLength() {
+        assertEquals(Sort.NEWEST, Sort.LONGEST.forPhotos())
+        assertEquals(Sort.OLDEST, Sort.OLDEST.forPhotos())
+        assertEquals(Sort.LARGEST, Sort.LARGEST.forPhotos())
+    }
+
+    @Test
+    fun daysFollowThePhonesTimeZone() {
+        // 22:30 UTC on 1 December is already 01:30 on 2 December in Qatar (UTC+3).
+        val late = LocalDateTime.of(2026, 12, 1, 22, 30).toEpochSecond(ZoneOffset.UTC).toInt()
+        val r = rows(late, at(2026, 12, 1, 8))
+        val qatar = GridLayout.build(r, Group.DAY, ZoneId.of("Asia/Qatar"), today, Locale.UK)
+        assertEquals(listOf("Today", "Yesterday"), qatar.headers.map { it.label })
+        val utcDays = GridLayout.build(r, Group.DAY, utc, today, Locale.UK)
+        assertEquals(listOf("Yesterday"), utcDays.headers.map { it.label })
+    }
+
+    @Test
     fun fastScrollerTargets() {
         assertEquals(0, GalleryWords.scrollTarget(0f, 100))
         assertEquals(99, GalleryWords.scrollTarget(1f, 100))

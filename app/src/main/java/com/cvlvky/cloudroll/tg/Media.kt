@@ -41,12 +41,12 @@ data class TgMedia(
     /** Plays as a video in the viewer (videos, GIFs, and video files sent as documents). */
     val isVideo: Boolean
         get() = kind == Kind.VIDEO || kind == Kind.GIF ||
-            (kind == Kind.FILE && com.cvlvky.cloudroll.gallery.Formats.fileType(mime, fileName) == com.cvlvky.cloudroll.gallery.GType.VIDEO_FILE)
+            (kind == Kind.FILE && com.cvlvky.cloudroll.gallery.Formats.fileType(mime, fileName, size) == com.cvlvky.cloudroll.gallery.GType.VIDEO_FILE)
 
     /** Shows as a picture in the viewer (photos, and image files sent as documents, RAW and SVG included). */
     val isImage: Boolean
         get() = kind == Kind.PHOTO ||
-            (kind == Kind.FILE && com.cvlvky.cloudroll.gallery.Formats.fileType(mime, fileName) == com.cvlvky.cloudroll.gallery.GType.IMAGE_FILE)
+            (kind == Kind.FILE && com.cvlvky.cloudroll.gallery.Formats.fileType(mime, fileName, size) == com.cvlvky.cloudroll.gallery.GType.IMAGE_FILE)
 
     /** The file format for badges and details ("" for Telegram's own photos and videos). */
     val format: String

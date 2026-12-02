@@ -117,6 +117,19 @@ class GalleryDbTest {
     }
 
     @Test
+    fun removeSaysWhetherAnythingWentAway() {
+        assertEquals(1, GalleryDb.remove(3, longArrayOf(30, 99)))
+        assertEquals(0, GalleryDb.remove(3, longArrayOf(30)))
+        assertEquals(0, GalleryDb.remove(3, longArrayOf()))
+    }
+
+    @Test
+    fun scannedCountIsKeptForTheDataCaps() {
+        GalleryDb.saveStream(IndexSync.FILES, StreamState(head = 5, tail = 1, done = false, scanned = 1_300))
+        assertEquals(1_300, GalleryDb.stream(IndexSync.FILES).scanned)
+    }
+
+    @Test
     fun syncStateIsRemembered() {
         assertFalse(GalleryDb.stream(IndexSync.MEDIA).done)
         GalleryDb.saveStream(IndexSync.MEDIA, StreamState(head = 200, tail = 100, done = true))

@@ -5,8 +5,11 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-/** Where a background pass over one kind of Telegram search has got to. */
-data class StreamState(val head: Int, val tail: Int, val done: Boolean)
+/**
+ * Where a background pass over one kind of Telegram search has got to: the newest and oldest dates
+ * reached, whether it reached the end, and how many messages it has looked at (for the data caps).
+ */
+data class StreamState(val head: Int, val tail: Int, val done: Boolean, val scanned: Int = 0)
 
 /** A chat that has photos or videos, for the Albums tab and the chat chooser. */
 data class AlbumRow(val chatId: Long, val photos: Int, val videos: Int, val lastDate: Int, val coverChat: Long, val coverMsg: Long) {
@@ -50,7 +53,7 @@ object GalleryDb {
                 )
                 db.execSQL("CREATE INDEX media_type_date ON media (type, date)")
                 db.execSQL("CREATE INDEX media_chat_date ON media (chat_id, date)")
-                db.execSQL("CREATE TABLE streams (id INTEGER PRIMARY KEY, head INTEGER, tail INTEGER, done INTEGER)")
+                db.execSQL("CREATE TABLE streams (id INTEGER PRIMARY KEY, head INTEGER, tail INTEGER, done INTEGER, scanned INTEGER NOT NULL DEFAULT 0)")
                 db.execSQL("CREATE TABLE chats (chat_id INTEGER NOT NULL, stream INTEGER NOT NULL, from_id INTEGER, done INTEGER, PRIMARY KEY (chat_id, stream))")
             }
 
@@ -70,12 +73,12 @@ object GalleryDb {
         var added = 0
         val d = db
         d.beginTransaction()
+        val stmt = d.compileStatement(
+            "INSERT OR REPLACE INTO media (chat_id, msg_id, date, type, size, width, height, duration, format, text) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        val exists = d.compileStatement("SELECT COUNT(*) FROM media WHERE chat_id = ? AND msg_id = ?")
         try {
-            val stmt = d.compileStatement(
-                "INSERT OR REPLACE INTO media (chat_id, msg_id, date, type, size, width, height, duration, format, text) " +
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            )
-            val exists = d.compileStatement("SELECT COUNT(*) FROM media WHERE chat_id = ? AND msg_id = ?")
             for (r in rows) {
                 exists.bindLong(1, r.chatId)
                 exists.bindLong(2, r.msgId)
@@ -94,14 +97,17 @@ object GalleryDb {
             }
             d.setTransactionSuccessful()
         } finally {
+            stmt.close()
+            exists.close()
             d.endTransaction()
         }
         return added
     }
 
-    fun remove(chatId: Long, msgIds: LongArray) {
-        if (msgIds.isEmpty()) return
-        db.execSQL("DELETE FROM media WHERE chat_id = $chatId AND msg_id IN (${msgIds.joinToString(",")})")
+    /** Removes these messages of a chat; returns how many rows were there. */
+    fun remove(chatId: Long, msgIds: LongArray): Int {
+        if (msgIds.isEmpty()) return 0
+        return db.delete("media", "chat_id = $chatId AND msg_id IN (${msgIds.joinToString(",")})", null)
     }
 
     fun removeChat(chatId: Long) {
@@ -109,10 +115,12 @@ object GalleryDb {
         db.execSQL("DELETE FROM chats WHERE chat_id = $chatId")
     }
 
+    /** Empties the index. VACUUM rewrites the file, so nothing of the old rows stays in free pages. */
     fun clear() {
         db.execSQL("DELETE FROM media")
         db.execSQL("DELETE FROM streams")
         db.execSQL("DELETE FROM chats")
+        runCatching { db.execSQL("VACUUM") }
     }
 
     // ---- Reading ----
@@ -200,8 +208,8 @@ object GalleryDb {
     // ---- Sync state ----
 
     fun stream(id: Int): StreamState =
-        db.rawQuery("SELECT head, tail, done FROM streams WHERE id = ?", arrayOf(id.toString())).use { c ->
-            if (c.moveToFirst()) StreamState(c.getInt(0), c.getInt(1), c.getInt(2) != 0) else StreamState(0, 0, false)
+        db.rawQuery("SELECT head, tail, done, scanned FROM streams WHERE id = ?", arrayOf(id.toString())).use { c ->
+            if (c.moveToFirst()) StreamState(c.getInt(0), c.getInt(1), c.getInt(2) != 0, c.getInt(3)) else StreamState(0, 0, false)
         }
 
     fun saveStream(id: Int, s: StreamState) {
@@ -210,6 +218,7 @@ object GalleryDb {
             put("head", s.head)
             put("tail", s.tail)
             put("done", if (s.done) 1 else 0)
+            put("scanned", s.scanned)
         }
         db.insertWithOnConflict("streams", null, v, SQLiteDatabase.CONFLICT_REPLACE)
     }

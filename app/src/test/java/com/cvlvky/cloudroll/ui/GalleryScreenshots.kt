@@ -76,7 +76,7 @@ class GalleryScreenshots {
                     when (n % 7) {
                         2 -> IndexRow(n % 5 + 1L, msg, date - k, GType.IMAGE_FILE, size = 3_200_000, format = "heic")
                         4 -> IndexRow(n % 5 + 1L, msg, date - k, GType.IMAGE_FILE, size = 24_000_000, format = "dng")
-                        5 -> IndexRow(n % 5 + 1L, msg, date - k, GType.VIDEO, size = 9_000_000, duration = 61)
+                        5 -> IndexRow(n % 5 + 1L, msg, date - k, GType.IMAGE_FILE, size = 14_000_000, format = "jxl")
                         6 -> IndexRow(n % 5 + 1L, msg, date - k, GType.IMAGE_FILE, size = 900_000, format = "png")
                         else -> IndexRow(n % 5 + 1L, msg, date - k, GType.PHOTO, size = 250_000)
                     }

@@ -268,6 +268,7 @@ object Tg {
             is AuthorizationStateLoggingOut -> _auth.value = Auth.LoggingOut
             is AuthorizationStateClosed -> {
                 IndexSync.stop()
+                TileCache.clear()
                 _chats.value = emptyMap()
                 _me.value = null
                 allChatsLoaded = false
@@ -308,7 +309,8 @@ object Tg {
         tellNetworkType()
         c.loadChats(chatList = ChatListMain(), limit = 100)
         scope.launch { trimCache() }
-        IndexSync.start()
+        // The gallery index belongs to this account; one built for another account is emptied first.
+        _me.value?.id?.let { IndexSync.onSignedIn(it) }
     }
 
     // ---- Sign in ----

@@ -1,10 +1,12 @@
 package com.cvlvky.cloudroll.gallery
 
+import android.util.Log
 import androidx.compose.runtime.mutableStateMapOf
 import com.cvlvky.cloudroll.tg.Tg
 import com.cvlvky.cloudroll.tg.TgMedia
 import com.cvlvky.cloudroll.tg.toMedia
 import dev.g000sha256.tdl.TdlResult
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,16 +23,19 @@ import kotlinx.coroutines.withContext
  */
 object TileCache {
     private const val MAX = 3_000
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Log.w("TileCache", "Loading failed", e) })
 
     /** Tiles read this map, so each one redraws when its message arrives. Written on the main thread. */
     private val map = mutableStateMapOf<String, TgMedia>()
-    private val order = ArrayDeque<String>()
+
+    /** Keys in least-recently-used order (main thread only): on-screen tiles are touched as they scroll by. */
+    private val order = LinkedHashMap<String, Boolean>(256, 0.75f, true)
     private val loading = HashSet<String>()
     private val prefetched = HashSet<Int>()
 
     operator fun get(key: String): TgMedia? = map[key]
 
+    /** Empties the cache: TDLib's file ids are only good for the TDLib instance that gave them out. */
     fun clear() {
         scope.launch(Dispatchers.Main) {
             map.clear()
@@ -49,6 +54,8 @@ object TileCache {
     }
 
     suspend fun ensureKeys(pairs: List<Pair<Long, Long>>) {
+        // Keys already loaded move to the recent end, so tiles on screen are the last to be dropped.
+        withContext(Dispatchers.Main) { for ((c, m) in pairs) order["$c:$m"] }
         val need = synchronized(loading) {
             pairs.filter { (c, m) ->
                 val k = "$c:$m"
@@ -61,9 +68,14 @@ object TileCache {
             if (found.isNotEmpty()) {
                 withContext(Dispatchers.Main) {
                     for (m in found) {
-                        if (map.put(m.key, m) == null) order.addLast(m.key)
+                        map[m.key] = m
+                        order[m.key] = true
                     }
-                    while (order.size > MAX) map.remove(order.removeFirst())
+                    val it = order.keys.iterator()
+                    while (order.size > MAX && it.hasNext()) {
+                        map.remove(it.next())
+                        it.remove()
+                    }
                 }
             }
         } finally {
@@ -77,9 +89,11 @@ object TileCache {
         val have = withContext(Dispatchers.Main) { pairs.mapNotNull { (c, m) -> map["$c:$m"] } }
         if (have.size == pairs.size) return have
         // Some fell out of the cache while loading (a very long list): read those directly.
-        val missing = pairs.filter { (c, m) -> have.none { it.chatId == c && it.messageId == m } }
-        val extra = load(missing).associateBy { it.key }
-        val byKey = have.associateBy { it.key } + extra
+        val haveKeys = have.mapTo(HashSet()) { it.key }
+        val missing = pairs.filter { (c, m) -> "$c:$m" !in haveKeys }
+        val byKey = HashMap<String, TgMedia>(pairs.size)
+        have.forEach { byKey[it.key] = it }
+        load(missing).forEach { byKey[it.key] = it }
         return pairs.mapNotNull { (c, m) -> byKey["$c:$m"] }
     }
 
@@ -116,8 +130,7 @@ object TileCache {
                     // Messages Telegram no longer has (deleted while the app was closed) leave the index.
                     if (Tg.online.value) {
                         val gone = chunk.filter { it !in seen }
-                        if (gone.isNotEmpty() && gone.size < chunk.size) {
-                            GalleryDb.remove(chatId, gone.toLongArray())
+                        if (gone.isNotEmpty() && gone.size < chunk.size && GalleryDb.remove(chatId, gone.toLongArray()) > 0) {
                             IndexSync.bump()
                         }
                     }
