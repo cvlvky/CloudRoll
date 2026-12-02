@@ -90,7 +90,7 @@ jobs:
       - name: Run the tests and draw the screenshots
         run: |
           set -o pipefail
-          ./gradlew --no-daemon testReleaseUnitTest 2>&1 | tee test.log
+          ./gradlew --no-daemon testDebugUnitTest 2>&1 | tee test.log
 
       - name: Name the APK
         run: |
@@ -134,7 +134,7 @@ jobs:
             grep -nE '^e: |FAILED|What went wrong|Exception|AssertionError|expected:' test.log | head -300 > /tmp/cilog/test-errors.txt || true
             tail -n 300 test.log > /tmp/cilog/test-tail.log
           fi
-          R=app/build/test-results/testReleaseUnitTest
+          R=app/build/test-results/testDebugUnitTest
           if ls $R/*.xml > /dev/null 2>&1; then
             grep -h "<testsuite " $R/*.xml | sed -E 's/.*name="([^"]+)" tests="([0-9]+)".*failures="([0-9]+)" errors="([0-9]+)".*/\1 tests=\2 failures=\3 errors=\4/' > /tmp/cilog/tests.txt || true
             mkdir -p /tmp/cilog/failures
