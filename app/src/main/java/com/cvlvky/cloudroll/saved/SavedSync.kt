@@ -3,6 +3,7 @@ package com.cvlvky.cloudroll.saved
 import android.content.Context
 import android.util.Log
 import com.cvlvky.cloudroll.data.Prefs
+import com.cvlvky.cloudroll.gallery.GalleryWords
 import com.cvlvky.cloudroll.tg.Kind
 import com.cvlvky.cloudroll.tg.Tg
 import com.cvlvky.cloudroll.tg.orNull
@@ -28,6 +29,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,7 +57,10 @@ object SavedSync {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Log.w(TAG, "Saved work failed", e) })
     private val lock = Mutex()
+    @Volatile
     private var job: Job? = null
+
+    @Volatile
     private var backupJob: Job? = null
     private lateinit var appContext: Context
     private val names = ConcurrentHashMap<Long, String>()
@@ -80,35 +85,55 @@ object SavedSync {
     /** Saved Messages is the private chat with yourself: its id is your own user id. */
     private fun savedChatId(): Long = Tg.me.value?.id ?: 0L
 
-    /** Signed in: the Saved tab's data belongs to one account; another account's is emptied first. */
+    /**
+     * Signed in: the Saved tab's data belongs to one account. Anything left from another account is
+     * emptied first, and the data is only claimed for this account once that worked.
+     */
     suspend fun signedIn(userId: Long) {
         if (!::appContext.isInitialized || userId == 0L) return
         withContext(Dispatchers.IO) {
             lock.withLock {
-                val owner = SavedDb.meta("owner")?.toLongOrNull() ?: 0L
+                val owner = runCatching { SavedDb.meta("owner")?.toLongOrNull() }.getOrNull() ?: 0L
                 if (owner != userId) {
-                    if (owner != 0L || SavedDb.count() > 0 || SavedDb.folders().isNotEmpty()) runCatching { SavedDb.clearAll() }
-                    SavedDb.setMeta("owner", userId.toString())
+                    stopWork()
+                    if (runCatching { SavedDb.clearAll() }.isSuccess) runCatching { SavedDb.setMeta("owner", userId.toString()) }
                     bump()
                 }
             }
         }
     }
 
+    /** Signed out: nothing of the account stays (folders come back from the backup file on signing in). */
     fun forgetAccount() {
         scope.launch {
             lock.withLock {
-                job?.cancel()
+                stopWork()
                 runCatching { SavedDb.clearAll() }
                 bump()
             }
         }
     }
 
-    /** True when the Saved data belongs to the account signed in now. */
-    fun usable(): Boolean = SavedDb.ready && Tg.me.value?.id != null && SavedDb.meta("owner") == Tg.me.value?.id.toString()
+    private suspend fun stopWork() {
+        job?.cancelAndJoin()
+        job = null
+        backupJob?.cancelAndJoin()
+        backupJob = null
+        backupDirty = false
+        names.clear()
+        _status.value = Status()
+    }
 
-    /** Reads what is new (everything the first time) and restores folders on a new phone. */
+    /** True when the Saved data belongs to the account signed in now. */
+    fun usable(): Boolean {
+        val me = Tg.me.value?.id ?: return false
+        return SavedDb.ready && runCatching { SavedDb.meta("owner") }.getOrNull() == me.toString()
+    }
+
+    /**
+     * Reads what is new, and the first time everything, newest first. A first read that was stopped
+     * (app closed) carries on from where it got to. Then restores folders on a new phone.
+     */
     fun refresh() {
         if (!::appContext.isInitialized) return
         if (job?.isActive == true) return
@@ -117,31 +142,50 @@ object SavedSync {
             val chatId = savedChatId()
             if (chatId == 0L) return@launch
             Tg.client?.createPrivateChat(userId = chatId, force = false)
-            _status.value = Status(loading = true)
+            _status.value = Status(loading = true, read = SavedDb.count())
             try {
-                val full = SavedDb.meta("loaded") != "1"
-                readHistory(chatId, stopAt = if (full) 0L else SavedDb.newestId())
-                if (full) SavedDb.setMeta("loaded", "1")
-                restoreFoldersIfNeeded(chatId)
+                val head = SavedDb.meta("head")?.toLongOrNull() ?: 0L
+                if (head == 0L) {
+                    val done = readHistory(chatId, from = 0L, stopAt = 0L) { newest, oldest ->
+                        if (SavedDb.meta("head") == null) SavedDb.setMeta("head", newest.toString())
+                        SavedDb.setMeta("tail", oldest.toString())
+                    }
+                    if (done) SavedDb.setMeta("loaded", "1")
+                } else {
+                    readHistory(chatId, from = 0L, stopAt = head) { newest, _ ->
+                        if (newest > (SavedDb.meta("head")?.toLongOrNull() ?: 0L)) SavedDb.setMeta("head", newest.toString())
+                    }
+                    if (SavedDb.meta("loaded") != "1") {
+                        val tail = SavedDb.meta("tail")?.toLongOrNull() ?: 0L
+                        val done = readHistory(chatId, from = tail, stopAt = 0L) { _, oldest -> SavedDb.setMeta("tail", oldest.toString()) }
+                        if (done) SavedDb.setMeta("loaded", "1")
+                    }
+                }
+                if (SavedDb.meta("loaded") == "1") restoreFoldersIfNeeded(chatId)
                 _status.value = Status(loading = false, read = SavedDb.count())
+                bump()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Reading Saved Messages failed", e)
-                _status.value = Status(loading = false, read = SavedDb.count(), error = "Couldn't read Saved Messages. Pull down to try again.")
+                _status.value = Status(loading = false, read = SavedDb.count(), error = "Couldn't read all of Saved Messages.")
             }
         }
     }
 
-    /** Reads Saved Messages from the newest message back, until [stopAt] (0 = to the very first). */
-    private suspend fun readHistory(chatId: Long, stopAt: Long) {
-        val c = Tg.client ?: return
-        var from = 0L
-        var read = 0
+    /**
+     * Reads Saved Messages back from [from] (0 = the newest message) a page at a time, until [stopAt]
+     * (0 = the very first message). [onPage] gets each page's newest and oldest ids. True when it
+     * got there; false if Telegram is gone.
+     */
+    private suspend fun readHistory(chatId: Long, from: Long, stopAt: Long, onPage: (Long, Long) -> Unit): Boolean {
+        var at = from
+        var pages = 0
         while (currentCoroutineContext().isActive) {
-            val r = c.getChatHistory(chatId = chatId, fromMessageId = from, offset = 0, limit = 100, onlyLocal = false)
+            val c = Tg.client ?: return false
+            val r = c.getChatHistory(chatId = chatId, fromMessageId = at, offset = 0, limit = 100, onlyLocal = false)
             if (r is TdlResult.Failure) {
-                val wait = Regex("(?:FLOOD_WAIT_|retry after )(\\d+)", RegexOption.IGNORE_CASE).find(r.message)?.groupValues?.get(1)?.toIntOrNull()
+                val wait = GalleryWords.floodWaitSeconds(r.message)
                 if (wait != null) {
                     delay((wait + 1) * 1000L)
                     continue
@@ -149,25 +193,28 @@ object SavedSync {
                 throw IllegalStateException(r.message)
             }
             // The message the page started from can come back again; it is not new.
-            val msgs = (r as TdlResult.Success).result.messages.filterNotNull().filter { it.id != from }
-            if (msgs.isEmpty()) break
+            val msgs = (r as TdlResult.Success).result.messages.filterNotNull().filter { it.id != at }
+            if (msgs.isEmpty()) return true
             SavedDb.putItems(msgs.mapNotNull { itemOf(it) })
-            read += msgs.size
-            _status.value = Status(loading = true, read = read)
-            bump()
             val oldest = msgs.minOf { it.id }
-            if (stopAt > 0 && oldest <= stopAt) break
-            from = oldest
+            onPage(msgs.maxOf { it.id }, oldest)
+            _status.value = Status(loading = true, read = SavedDb.count())
+            // The Saved tab reloads every few pages, not on every one.
+            if (++pages % 3 == 1) bump()
+            if (stopAt > 0 && oldest <= stopAt) return true
+            at = oldest
             delay(120)
         }
+        return false
     }
 
     /** Rebuilds the copy of Saved Messages (folders stay). */
     fun rebuild() {
         scope.launch {
             lock.withLock {
-                job?.cancel()
-                SavedDb.clearCopy()
+                job?.cancelAndJoin()
+                job = null
+                runCatching { SavedDb.clearCopy() }
                 bump()
             }
             refresh()
@@ -177,8 +224,9 @@ object SavedSync {
     // ---- Live updates ----
 
     fun onMessage(m: Message) {
-        if (!SavedDb.ready || m.chatId == 0L || m.chatId != savedChatId() || !usable()) return
+        if (!SavedDb.ready || m.chatId == 0L || m.chatId != savedChatId()) return
         scope.launch {
+            if (!usable()) return@launch
             itemOf(m)?.let {
                 SavedDb.putItems(listOf(it))
                 bump()
@@ -187,16 +235,18 @@ object SavedSync {
     }
 
     fun onDeleted(chatId: Long, ids: LongArray) {
-        if (!SavedDb.ready || chatId != savedChatId() || ids.isEmpty() || !usable()) return
+        if (!SavedDb.ready || chatId == 0L || chatId != savedChatId() || ids.isEmpty()) return
         scope.launch {
+            if (!usable()) return@launch
             if (SavedDb.removeItems(ids.toList()) > 0) bump()
         }
     }
 
     /** A caption was edited (new hashtags): read the message again. */
     fun onChanged(chatId: Long, messageId: Long) {
-        if (!SavedDb.ready || chatId != savedChatId() || !usable()) return
+        if (!SavedDb.ready || chatId == 0L || chatId != savedChatId()) return
         scope.launch {
+            if (!usable()) return@launch
             val r = Tg.client?.getMessage(chatId = chatId, messageId = messageId)
             if (r is TdlResult.Success) {
                 itemOf(r.result)?.let {
@@ -275,52 +325,68 @@ object SavedSync {
     }
 
     // ---- Folders, trash and deleting ----
+    // These run on a background thread; a database error (storage full) is logged, never a crash.
 
+    private inline fun <T> safely(what: String, fallback: T, block: () -> T): T = try {
+        block()
+    } catch (e: Exception) {
+        Log.w(TAG, "Couldn't $what", e)
+        fallback
+    }
+
+    /** Creates a folder; its id, or 0 when it couldn't be made. */
     fun createFolder(name: String): Long {
-        val id = SavedDb.createFolder(name)
-        changed()
-        return id
+        val id = safely("create a folder", 0L) { SavedDb.createFolder(name) }
+        if (id > 0) changed()
+        return id.coerceAtLeast(0L)
     }
 
     fun renameFolder(id: Long, name: String) {
-        SavedDb.renameFolder(id, name)
+        safely("rename a folder", Unit) { SavedDb.renameFolder(id, name) }
         changed()
     }
 
     fun deleteFolder(id: Long) {
-        SavedDb.deleteFolder(id)
+        safely("delete a folder", Unit) { SavedDb.deleteFolder(id) }
         changed()
     }
 
     /** Moves files into a folder, or back to Unsorted with null. */
     fun move(ids: Collection<Long>, folder: Long?) {
-        SavedDb.place(ids, folder)
+        safely("move files", Unit) { SavedDb.place(ids, folder) }
         changed()
     }
 
     fun trash(ids: Collection<Long>) {
-        SavedDb.trash(ids)
+        safely("move files to the trash", Unit) { SavedDb.trash(ids) }
         changed()
     }
 
     /** Back to the folder each file was in before the trash. */
     fun restore(ids: Collection<Long>) {
-        SavedDb.restore(ids)
+        safely("restore files", Unit) { SavedDb.restore(ids) }
         changed()
     }
 
-    /** Deletes the messages from Saved Messages for good (all your devices). */
-    suspend fun deleteForever(ids: Collection<Long>): Boolean = withContext(Dispatchers.IO) {
+    /**
+     * Deletes messages from Saved Messages for good (all your devices). Only files that are in the
+     * trash are deleted, whatever is asked; it returns how many were.
+     */
+    suspend fun deleteForever(ids: Collection<Long>): Int = withContext(Dispatchers.IO) {
         val chatId = savedChatId()
-        val c = Tg.client ?: return@withContext false
-        if (chatId == 0L || ids.isEmpty()) return@withContext false
-        var ok = true
-        for (chunk in ids.chunked(100)) {
+        val c = Tg.client ?: return@withContext 0
+        if (chatId == 0L || ids.isEmpty() || !usable()) return@withContext 0
+        val allowed = SavedViews.onlyTrash(ids, safely("read the trash", emptyMap()) { SavedDb.placements() })
+        var deleted = 0
+        for (chunk in allowed.chunked(100)) {
             val r = c.deleteMessages(chatId = chatId, messageIds = chunk.toLongArray(), revoke = true)
-            if (r is TdlResult.Failure) ok = false else SavedDb.removeItems(chunk)
+            if (r is TdlResult.Success) {
+                safely("forget deleted files", 0) { SavedDb.removeItems(chunk) }
+                deleted += chunk.size
+            }
         }
         changed()
-        ok
+        deleted
     }
 
     private fun changed() {
@@ -330,58 +396,101 @@ object SavedSync {
 
     // ---- Backup of the folders into Saved Messages ----
 
+    @Volatile
+    private var backupDirty = false
+
+    /**
+     * Sends the folders to Saved Messages a few seconds after the last change, one send at a time and
+     * never cut off half way. Nothing is sent before this phone has looked for an older backup, and
+     * not while files are being uploaded (one backup when they are done).
+     */
     private fun scheduleBackup() {
-        if (!Prefs.savedBackup.value) return
-        backupJob?.cancel()
-        backupJob = scope.launch {
-            delay(8_000)
-            uploadBackup()
+        if (!::appContext.isInitialized || !Prefs.savedBackup.value) return
+        backupDirty = true
+        synchronized(this) {
+            if (backupJob?.isActive == true) return
+            backupJob = scope.launch {
+                while (backupDirty) {
+                    delay(8_000)
+                    while (UploadEngine.state.value.running) delay(5_000)
+                    if (!usable() || SavedDb.meta("restored") != "1" || !Prefs.savedBackup.value) break
+                    backupDirty = false
+                    try {
+                        uploadBackup()
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Folder backup failed", e)
+                    }
+                }
+            }
         }
     }
+
+    private fun isOurBackup(m: Message?): Boolean =
+        m != null && m.forwardInfo == null && (m.content as? MessageDocument)?.document?.fileName == BACKUP_NAME
 
     private suspend fun uploadBackup() {
         val chatId = savedChatId()
         val c = Tg.client ?: return
-        if (chatId == 0L || !usable()) return
-        val file = File(appContext.cacheDir, BACKUP_NAME)
-        file.writeText(SavedDb.exportJson())
-        val content = InputMessageDocument(
-            document = InputDocument(document = InputFileLocal(path = file.path), thumbnail = null, disableContentTypeDetection = true),
-            caption = FormattedText(text = "CloudRoll keeps your Saved tab folders in this file. Keep it to restore them on a new phone.", entities = emptyArray<TextEntity>()),
-        )
-        val sent = c.sendMessage(chatId = chatId, inputMessageContent = content)
-        if (sent !is TdlResult.Success) return
-        val result = withTimeoutOrNull(120_000) { Tg.sendResults.first { it.oldMessageId == sent.result.id } } ?: return
-        if (result.error != null) return
-        val previous = SavedDb.meta("backup_msg")?.toLongOrNull()
-        SavedDb.setMeta("backup_msg", result.newMessageId.toString())
-        if (previous != null && previous != result.newMessageId) {
-            c.deleteMessages(chatId = chatId, messageIds = longArrayOf(previous), revoke = true)
+        if (chatId == 0L) return
+        // Its own folder, so the file keeps its name and a send still going on keeps its file.
+        val dir = File(appContext.cacheDir, "folders_backup/${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val file = File(dir, BACKUP_NAME)
+            file.writeText(SavedDb.exportJson())
+            val content = InputMessageDocument(
+                document = InputDocument(document = InputFileLocal(path = file.path), thumbnail = null, disableContentTypeDetection = true),
+                caption = FormattedText(text = "CloudRoll keeps your Saved tab folders in this file. Keep it to get them back on a new phone.", entities = emptyArray<TextEntity>()),
+            )
+            val sent = c.sendMessage(chatId = chatId, inputMessageContent = content)
+            if (sent !is TdlResult.Success) return
+            val tempId = sent.result.id
+            val result = withTimeoutOrNull(180_000) { Tg.sendResults.first { it.oldMessageId == tempId } }
+            if (result == null || result.error != null) {
+                // Not sent: take the waiting message away, and try again after the next change.
+                if (result == null) c.deleteMessages(chatId = chatId, messageIds = longArrayOf(tempId), revoke = true)
+                backupDirty = true
+                return
+            }
+            if (!usable()) return
+            val previous = SavedDb.meta("backup_msg")?.toLongOrNull()
+            SavedDb.setMeta("backup_msg", result.newMessageId.toString())
+            if (previous != null && previous != result.newMessageId) {
+                // Only ever the app's own older backup file.
+                val old = c.getMessage(chatId = chatId, messageId = previous).orNull()
+                if (isOurBackup(old)) c.deleteMessages(chatId = chatId, messageIds = longArrayOf(previous), revoke = true)
+            }
+        } finally {
+            dir.deleteRecursively()
         }
     }
 
-    /** On a new phone (no folders yet), finds the newest backup in Saved Messages and restores it. */
+    /**
+     * Once per account on this phone, after Saved Messages has been read: finds the newest backup file
+     * the app sent and merges its folders in (what is on the phone wins). Until then nothing is backed
+     * up, so a half-made backup can't hide the real one.
+     */
     private suspend fun restoreFoldersIfNeeded(chatId: Long) {
-        if (SavedDb.meta("restored") == "1" || SavedDb.folders().isNotEmpty()) return
+        if (SavedDb.meta("restored") == "1") return
         val c = Tg.client ?: return
         val r = c.searchChatMessages(
             chatId = chatId, topicId = null, query = "CloudRoll folders", senderId = null,
             fromMessageId = 0, offset = 0, limit = 20, filter = SearchMessagesFilterDocument(),
         )
-        val found = r.orNull()?.messages
-            ?.filter { (it.content as? MessageDocument)?.document?.fileName == BACKUP_NAME }
-            ?.maxByOrNull { it.id }
-        if (found == null) {
-            SavedDb.setMeta("restored", "1")
-            return
+        if (r is TdlResult.Failure) return
+        val found = r.orNull()?.messages?.filter { isOurBackup(it) }?.maxByOrNull { it.id }
+        if (found != null) {
+            val doc = (found.content as MessageDocument).document.document
+            val path = Tg.localPath(doc, 32) ?: return
+            val json = File(path).readText()
+            val present = SavedDb.items().mapTo(HashSet()) { it.msgId }
+            SavedDb.importJson(json, present)
+            SavedDb.setMeta("backup_msg", found.id.toString())
         }
-        val doc = (found.content as MessageDocument).document.document
-        val path = Tg.localPath(doc, 32) ?: return
-        val json = File(path).readText()
-        val present = SavedDb.items().mapTo(HashSet()) { it.msgId }
-        val placed = SavedDb.importJson(json, present)
-        SavedDb.setMeta("backup_msg", found.id.toString())
         SavedDb.setMeta("restored", "1")
-        if (placed > 0 || SavedDb.folders().isNotEmpty()) bump()
+        bump()
+        // What this phone has now (its own folders plus the restored ones) becomes the backup.
+        if (SavedDb.folders().isNotEmpty() || SavedDb.placements().isNotEmpty()) scheduleBackup()
     }
 }

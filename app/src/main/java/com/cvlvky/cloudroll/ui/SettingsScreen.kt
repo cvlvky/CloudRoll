@@ -383,7 +383,16 @@ fun SettingsScreen() {
         AlertDialog(
             onDismissRequest = { confirmLogout = false },
             title = { Text("Sign out?") },
-            text = { Text("CloudRoll signs out of Telegram on this phone. Your backup channel and everything in Telegram stay as they are.") },
+            text = {
+                Text(
+                    "CloudRoll signs out of Telegram on this phone. Your backup channel and everything in Telegram stay as they are." +
+                        if (Prefs.savedBackup.value) {
+                            " Your Saved folders come back from their backup file when you sign in again."
+                        } else {
+                            " Your Saved folders are kept only on this phone and will be removed."
+                        },
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmLogout = false

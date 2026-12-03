@@ -66,9 +66,16 @@ import com.cvlvky.cloudroll.util.Fmt
 import kotlinx.coroutines.launch
 
 /** What the links turned out to hold, for the card before downloading. */
-data class FoundSummary(val files: Int, val joined: List<Pair<String, Int>>, val bytes: Long, val withoutFile: Int, val problems: List<String>)
+data class FoundSummary(
+    val files: Int,
+    val joined: List<Pair<String, Int>>,
+    val bytes: Long,
+    val withoutFile: Int,
+    val problems: List<String>,
+    val blocked: Int = 0,
+)
 
-fun summaryOf(f: LinkDownloads.Found) = FoundSummary(f.files, f.joined.map { it.key to it.value.size }, f.bytes, f.withoutFile, f.problems)
+fun summaryOf(f: LinkDownloads.Found) = FoundSummary(f.files, f.joined.map { it.key to it.value.size }, f.bytes, f.withoutFile, f.problems, f.blocked)
 
 /** Download from links: paste message links (or a first and last link), check what they hold, download. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -249,6 +256,13 @@ fun DownloadsContent(
                                 modifier = Modifier.padding(top = 4.dp),
                             )
                         }
+                        if (found.blocked > 0) {
+                            Text(
+                                "${SavedWords.count(found.blocked, "file is", "files are")} in a chat that doesn't allow saving, so ${if (found.blocked == 1) "it" else "they"} can't be downloaded.",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
                         for (p in found.problems) {
                             Text(p, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp))
                         }
@@ -301,10 +315,7 @@ fun DownloadsContent(
                     TextButton(onClick = onClearResults) { Text("Clear") }
                 }
             }
-            items(results.size, key = { "r$it" }) { i ->
-                val r = results[i]
-                ResultRow(r, onOpen)
-            }
+            items(results, key = { "r${it.id}" }) { r -> ResultRow(r, onOpen) }
         }
     }
 }

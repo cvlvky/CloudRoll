@@ -408,10 +408,11 @@ object GalleryWords {
         else -> count(photos, "photo", "photos")
     }
 
-    /** The chooser's line under a chat: its counts, "Counting…" or "No photos or videos". */
-    fun pickLine(photos: Int, videos: Int, known: Boolean, archived: Boolean): String {
+    /** The chooser's line under a chat: its counts, "Counting…", "Not counted" or "No photos or videos". */
+    fun pickLine(photos: Int, videos: Int, known: Boolean, archived: Boolean, failed: Boolean = false): String {
         val counts = when {
             photos + videos > 0 -> albumCounts(photos, videos)
+            failed -> "Not counted"
             !known -> "Counting…"
             else -> "No photos or videos"
         }

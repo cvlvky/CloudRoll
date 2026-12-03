@@ -73,26 +73,30 @@ object UploadEngine {
 
     suspend fun drain(ctx: Context) = mutex.withLock {
         state.update { it.copy(running = true) }
-        while (!cancelled) {
-            val item = queue.poll() ?: break
-            val ok = try {
-                sendOne(ctx, item)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                false
+        try {
+            while (!cancelled) {
+                val item = queue.poll() ?: break
+                val ok = try {
+                    sendOne(ctx, item)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    false
+                }
+                state.update { if (ok) it.copy(done = it.done + 1, sent = it.sent + 1) else it.copy(done = it.done + 1, failed = it.failed + 1) }
             }
-            state.update { if (ok) it.copy(done = it.done + 1, sent = it.sent + 1) else it.copy(done = it.done + 1, failed = it.failed + 1) }
-        }
-        state.update { s ->
-            val msg = buildString {
-                append(if (s.sent == 1) "1 file uploaded to Saved Messages" else "${s.sent} files uploaded to Saved Messages")
-                if (s.failed > 0) append(", ${s.failed} failed")
-                append('.')
+        } finally {
+            val stopped = cancelled
+            state.update { s ->
+                val msg = buildString {
+                    append(if (s.sent == 1) "1 file uploaded to Saved Messages" else "${s.sent} files uploaded to Saved Messages")
+                    if (s.failed > 0) append(", ${s.failed} failed")
+                    append('.')
+                }
+                s.copy(running = false, message = if (stopped) "Stopped. $msg" else msg)
             }
-            s.copy(running = false, message = if (cancelled) "Stopped. $msg" else msg)
+            cancelled = false
         }
-        cancelled = false
     }
 
     private fun nameAndSize(ctx: Context, uri: Uri): Pair<String, Long> {
@@ -124,9 +128,10 @@ object UploadEngine {
             state.update { it.copy(message = "Not enough free space to prepare $name.") }
             return false
         }
-        // TDLib reads files by path, so the file is copied into the app's cache first.
-        val dir = File(ctx.cacheDir, "saved_upload").apply { mkdirs() }
-        val temp = File(dir, "${System.nanoTime()}_${name.replace(Regex("[^\\p{L}\\p{N}._ -]"), "_").take(120)}")
+        // TDLib reads files by path, so the file is copied into the app's cache first, into a folder
+        // of its own: Telegram names the file after the copy, so the copy keeps the original name.
+        val dir = File(ctx.cacheDir, "saved_upload/${System.nanoTime()}").apply { mkdirs() }
+        val temp = File(dir, fileNameFor(name))
         try {
             withContext(kotlinx.coroutines.Dispatchers.IO) {
                 ctx.contentResolver.openInputStream(item.uri)?.use { input -> FileOutputStream(temp).use { input.copyTo(it, 256 * 1024) } }
@@ -188,7 +193,16 @@ object UploadEngine {
                 return true
             }
         } finally {
-            temp.delete()
+            dir.deleteRecursively()
         }
+    }
+
+    /** The original name, with only what a file name can't hold taken out, and not too long. */
+    fun fileNameFor(name: String): String {
+        val clean = name.replace('/', '_').replace('\u0000', '_').trim().ifBlank { "File" }
+        if (clean.length <= 200) return clean
+        val dot = clean.lastIndexOf('.')
+        val ext = if (dot > 0 && clean.length - dot <= 12) clean.substring(dot) else ""
+        return clean.take(200 - ext.length) + ext
     }
 }

@@ -175,9 +175,15 @@ object SavedDb {
         return out
     }
 
-    /** Puts messages into a folder, the trash ([Folders.TRASH]) or, with null, back to Unsorted. */
-    fun place(ids: Collection<Long>, folder: Long?) {
+    /**
+     * Puts messages into a folder, the trash ([Folders.TRASH]) or, with null, back to Unsorted.
+     * A folder that no longer exists means Unsorted.
+     */
+    fun place(ids: Collection<Long>, folderAsked: Long?) {
         if (ids.isEmpty()) return
+        val folder = folderAsked?.takeIf { f ->
+            f == Folders.TRASH || db.rawQuery("SELECT 1 FROM folders WHERE id = ?", arrayOf(f.toString())).use { it.moveToFirst() }
+        }
         val d = db
         d.beginTransaction()
         try {
@@ -266,6 +272,8 @@ object SavedDb {
         db.execSQL("DELETE FROM items")
         db.execSQL("DELETE FROM tags")
         setMeta("loaded", null)
+        setMeta("head", null)
+        setMeta("tail", null)
     }
 
     /** Another account signed in: nothing of the old one stays. */
@@ -301,7 +309,8 @@ object SavedDb {
 
     /**
      * Restores folders from a backup. Only messages still in Saved Messages ([present]) are placed;
-     * folders and placements already on the phone win. Returns how many files were placed.
+     * folders and placements already on the phone win, and the trash is left out. Returns how many
+     * files were placed.
      */
     fun importJson(json: String, present: Set<Long>): Int {
         val root = JSONObject(json)
@@ -313,18 +322,16 @@ object SavedDb {
             val o = folders.optJSONObject(k) ?: continue
             val name = o.optString("name").trim()
             if (name.isEmpty() || name.length > Folders.MAX_NAME) continue
+            if (name.equals("Trash", ignoreCase = true) || name.equals("Unsorted", ignoreCase = true)) continue
             val id = createFolder(name)
+            if (id <= 0) continue
             val items = o.optJSONArray("items") ?: continue
             val ids = (0 until items.length()).map { items.optLong(it) }.filter { it in present && it !in already }
             place(ids, id)
             placed += ids.size
         }
-        val trash = root.optJSONArray("trash")
-        if (trash != null) {
-            val ids = (0 until trash.length()).map { trash.optLong(it) }.filter { it in present && it !in already }
-            place(ids, Folders.TRASH)
-            placed += ids.size
-        }
+        // The trash is not restored: another phone may have taken files out of it since, and files
+        // in the trash are one tap from being deleted for good. They stay in Unsorted instead.
         return placed
     }
 }

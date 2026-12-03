@@ -8,7 +8,6 @@ import com.cvlvky.cloudroll.tg.Kind
 import com.cvlvky.cloudroll.tg.Tg
 import com.cvlvky.cloudroll.tg.toMedia
 import dev.g000sha256.tdl.TdlResult
-import dev.g000sha256.tdl.dto.ChatListMain
 import dev.g000sha256.tdl.dto.FoundMessages
 import dev.g000sha256.tdl.dto.Message
 import dev.g000sha256.tdl.dto.MessageAnimation
@@ -218,6 +217,11 @@ object IndexSync {
     private var chosenJob: Job? = null
     private val chosenQueue = ArrayDeque<Long>()
 
+    /** A chat was unticked: it no longer waits to be indexed in full. */
+    fun unchoose(chatId: Long) {
+        synchronized(chosenQueue) { chosenQueue.remove(chatId) }
+    }
+
     /**
      * Chats you ticked for the gallery: all their photos and videos are indexed in the background,
      * one chat at a time, whatever the data caps of the general pass.
@@ -376,8 +380,9 @@ object IndexSync {
             delay(5_000)
             return null
         }
+        // Every chat, archived ones too (null searches all chat lists).
         val r = c.searchMessages(
-            chatList = ChatListMain(),
+            chatList = null,
             query = "",
             offset = offset,
             limit = PAGE,

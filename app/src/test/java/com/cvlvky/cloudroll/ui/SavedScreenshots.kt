@@ -111,7 +111,7 @@ class SavedScreenshots {
             Bar("Saved", back = false)
             SavedHomeContent(
                 home = savedHomeOf(data),
-                status = { SavedStatusLine(loading = true, read = 1_200, error = null) },
+                status = { SavedStatusLine(loading = false, read = 1_200, error = null) },
                 onOpen = {},
                 onFolderMenu = {},
                 onNewFolder = {},
@@ -163,6 +163,23 @@ class SavedScreenshots {
                 onClick = {},
                 onLongClick = {},
                 groups = dupes,
+            )
+        }
+    }
+
+    private fun trash(dark: Boolean) = shot(if (dark) "saved_trash_dark" else "saved_trash_light", dark) {
+        Column {
+            Bar("Trash", back = true, sub = "1 file · 209.8 MB")
+            SavedListContent(
+                items = items.filter { data.placed[it.msgId] == Folders.TRASH },
+                grid = false,
+                selection = emptySet(),
+                pictureFor = { null },
+                zone = ZoneOffset.UTC,
+                today = today,
+                onClick = {},
+                onLongClick = {},
+                top = { GalleryNote("Files in the Trash are still in Saved Messages. Delete forever removes them from Telegram on all your devices.") },
             )
         }
     }
@@ -225,6 +242,10 @@ class SavedScreenshots {
     @Test fun duplicatesLight() = duplicates(false)
 
     @Test fun duplicatesDark() = duplicates(true)
+
+    @Test fun trashLight() = trash(false)
+
+    @Test fun trashDark() = trash(true)
 
     @Test fun moveLight() = move(false)
 

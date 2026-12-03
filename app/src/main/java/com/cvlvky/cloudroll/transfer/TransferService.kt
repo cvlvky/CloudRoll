@@ -62,10 +62,7 @@ class TransferService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         ServiceCompat.startForeground(this, ONGOING_ID, build("Getting ready…", "", 0, 0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         if (intent?.action == ACTION_STOP) {
-            BackupEngine.stop()
-            SaveEngine.cancel()
-            UploadEngine.cancel()
-            backupJob?.cancel()
+            stopAll()
             checkDone()
             return START_NOT_STICKY
         }
@@ -75,16 +72,7 @@ class TransferService : Service() {
             backupJob = scope.launch { BackupEngine.run(applicationContext, background = false) }
                 .also { it.invokeOnCompletion { checkDone() } }
         }
-        if (saveJob?.isActive != true && SaveEngine.hasWork()) {
-            ran += "save"
-            saveJob = scope.launch { SaveEngine.drain(applicationContext) }
-                .also { it.invokeOnCompletion { checkDone() } }
-        }
-        if (uploadJob?.isActive != true && UploadEngine.hasWork()) {
-            ran += "upload"
-            uploadJob = scope.launch { UploadEngine.drain(applicationContext) }
-                .also { it.invokeOnCompletion { checkDone() } }
-        }
+        startQueues()
         if (notifyJob == null) {
             notifyJob = scope.launch {
                 combine(BackupEngine.state, SaveEngine.state, UploadEngine.state) { b, s, u -> Triple(b, s, u) }.conflate().collect { (b, s, u) ->
@@ -129,10 +117,44 @@ class TransferService : Service() {
             .build()
     }
 
+    /** Starts the save and upload queues when they have files and nothing is working on them. */
+    @Synchronized
+    private fun startQueues() {
+        if (saveJob?.isActive != true && SaveEngine.hasWork()) {
+            ran += "save"
+            saveJob = scope.launch { SaveEngine.drain(applicationContext) }
+                .also { it.invokeOnCompletion { checkDone() } }
+        }
+        if (uploadJob?.isActive != true && UploadEngine.hasWork()) {
+            ran += "upload"
+            uploadJob = scope.launch { UploadEngine.drain(applicationContext) }
+                .also { it.invokeOnCompletion { checkDone() } }
+        }
+    }
+
+    /** Stop: the file in progress is stopped too, not only the ones waiting. */
+    private fun stopAll() {
+        BackupEngine.stop()
+        SaveEngine.cancel()
+        UploadEngine.cancel()
+        backupJob?.cancel()
+        saveJob?.cancel()
+        uploadJob?.cancel()
+    }
+
+    // Android 15 limits how long a data-sync service may run in a day. When the limit is reached,
+    // stop cleanly (the app would otherwise be closed with an error).
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopAll()
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
     @Synchronized
     private fun checkDone() {
-        val busy = backupJob?.isActive == true || saveJob?.isActive == true || SaveEngine.hasWork() ||
-            uploadJob?.isActive == true || UploadEngine.hasWork()
+        // Files added just as a queue finished get a new run instead of leaving the service idle.
+        startQueues()
+        val busy = backupJob?.isActive == true || saveJob?.isActive == true || uploadJob?.isActive == true
         if (busy) return
         val b = BackupEngine.state.value
         val s = SaveEngine.state.value

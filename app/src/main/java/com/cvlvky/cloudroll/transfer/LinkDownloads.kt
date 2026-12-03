@@ -31,6 +31,8 @@ object LinkDownloads {
         val problems: List<String> = emptyList(),
         /** Messages looked at that had no file (text, polls…). */
         val withoutFile: Int = 0,
+        /** Files in chats that don't allow saving. */
+        val blocked: Int = 0,
     ) {
         val files get() = singles.size + joined.size
         val bytes get() = singles.sumOf { it.size } + joined.values.sumOf { list -> list.sumOf { it.size } }
@@ -107,14 +109,15 @@ object LinkDownloads {
             }
         }
         val media = messages.mapNotNull { it.toMedia() }
-        val (singles, joined) = arrange(media, Prefs.joinParts.value)
-        Found(singles, joined, problems.distinct(), messages.size - media.size)
+        val allowed = media.filter { it.canSave }
+        val (singles, joined) = arrange(allowed, Prefs.joinParts.value)
+        Found(singles, joined, problems.distinct(), messages.size - media.size, media.size - allowed.size)
     }
 
     /** Puts what was found into the save queue; files go to Pictures, Movies, Music or Download under CloudRoll. */
     fun start(ctx: Context, found: Found) {
         found.singles.groupBy { it.chatId }.forEach { (chatId, list) ->
-            SaveEngine.enqueue(ctx, list.filter { it.canSave }, Tg.chatTitle(chatId))
+            SaveEngine.enqueue(ctx, list.filter { it.canSave }, Tg.chatTitle(chatId), fromLinks = true)
         }
         found.joined.forEach { (name, parts) -> SaveEngine.enqueueJoined(ctx, parts, name, Tg.chatTitle(parts.first().chatId)) }
     }

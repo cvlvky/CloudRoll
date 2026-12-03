@@ -41,6 +41,9 @@ class SavedLogicTest {
         assertEquals(Category.LINKS, Category.of("link", "", ""))
         assertEquals(Category.OTHER, Category.of("file", "application/octet-stream", "data.bin"))
         assertEquals(Category.DOCUMENTS, Category.of("file", "text/plain", "notes"))
+        assertEquals(Category.DOCUMENTS, Category.of("file", "application/epub+zip", "novel.epub"))
+        assertEquals(Category.ARCHIVES, Category.of("file", "application/zip", "download"))
+        assertEquals(Category.APPS, Category.of("file", "application/vnd.android.package-archive", "installer"))
     }
 
     @Test
@@ -122,6 +125,30 @@ class SavedLogicTest {
         assertEquals(5, SavedOrder.search(items, "   ").size)
     }
 
+    @Test
+    fun keepOneOfEachPrefersTheCopyInAFolder() {
+        val newest = item(3, "Alpha.mkv", 9_000, date = at(2026, 11, 5))
+        val inFolder = item(2, "Alpha.mkv", 9_000, date = at(2026, 11, 3))
+        val inTrash = item(1, "Alpha.mkv", 9_000, date = at(2026, 11, 1))
+        val group = listOf(newest, inFolder, inTrash)
+        val placed = mapOf(2L to 10L, 1L to Folders.TRASH)
+        assertEquals(2L, SavedOrder.keepOne(group, placed).msgId)
+        assertEquals(3L, SavedOrder.keepOne(group, emptyMap()).msgId)
+        assertEquals(listOf(3L, 1L), SavedOrder.extraCopies(listOf(group), placed))
+    }
+
+    @Test
+    fun onlyFilesInTheTrashCanBeDeletedForGood() {
+        val placed = mapOf(1L to Folders.TRASH, 2L to 10L, 4L to Folders.TRASH)
+        assertEquals(listOf(1L, 4L), SavedViews.onlyTrash(listOf(1L, 2L, 3L, 4L), placed))
+        assertTrue(SavedViews.onlyTrash(listOf(2L, 3L), placed).isEmpty())
+        assertEquals(10L, SavedViews.commonPlace(listOf(2L), placed))
+        assertNull(SavedViews.commonPlace(listOf(3L, 5L), placed))
+        assertEquals(SavedViews.MIXED, SavedViews.commonPlace(listOf(2L, 3L), placed))
+        assertEquals("https://example.com/x", SavedViews.openable("example.com/x"))
+        assertEquals("http://example.com", SavedViews.openable(" http://example.com "))
+    }
+
     private fun fixture(): SavedData {
         val items = listOf(
             item(1, "plan.pdf", 1_000, text = "#site #Plan"),
@@ -159,6 +186,20 @@ class SavedLogicTest {
         assertEquals(60_000L, totals.sumOf { it.size })
         assertEquals(listOf("Sample Channel" to 2, "A friend" to 1), SavedViews.origins(d.items).map { it.name to it.count })
         assertEquals(listOf("site" to 2, "Plan" to 1), SavedViews.tags(d))
+    }
+
+    @Test
+    fun emptySavedMessages() {
+        val d = SavedData()
+        assertTrue(SavedViews.totals(d).isEmpty())
+        assertEquals(0, SavedViews.trashCount(d))
+        assertTrue(SavedViews.of(d, SavedPlace(SavedPlace.Kind.ALL)).isEmpty())
+        assertTrue(SavedViews.of(d, SavedPlace(SavedPlace.Kind.DUPLICATES)).isEmpty())
+        assertTrue(SavedViews.tags(d).isEmpty())
+        assertTrue(SavedViews.origins(d.items).isEmpty())
+        assertTrue(SplitFiles.groups(emptyList()).isEmpty())
+        assertTrue(TgLink.all("").isEmpty())
+        assertEquals(0L, SavedViews.duplicateWaste(emptyList()))
     }
 
     @Test

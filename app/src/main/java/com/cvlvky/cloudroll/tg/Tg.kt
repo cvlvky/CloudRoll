@@ -428,6 +428,10 @@ object Tg {
         IndexSync.forgetAccount()
         SavedSync.forgetAccount()
         TileCache.clear()
+        // Files waiting to be saved or uploaded belong to the account signing out.
+        com.cvlvky.cloudroll.transfer.SaveEngine.cancel()
+        com.cvlvky.cloudroll.transfer.SaveEngine.clearResults()
+        com.cvlvky.cloudroll.saved.UploadEngine.cancel()
         scope.launch { c.logOut() }
     }
 

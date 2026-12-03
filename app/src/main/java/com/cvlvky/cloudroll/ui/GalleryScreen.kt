@@ -629,7 +629,7 @@ fun GalleryScreen() {
                 chosen = chosen,
                 onToggle = { id ->
                     val now = Prefs.galleryChats.value.toMutableSet()
-                    if (!now.remove(id.toString())) now.add(id.toString())
+                    if (now.remove(id.toString())) IndexSync.unchoose(id) else now.add(id.toString())
                     Prefs.galleryChats.value = now
                     chatFilter = null
                 },

@@ -83,6 +83,22 @@ class SavedDbTest {
     }
 
     @Test
+    fun theSameEventTwiceChangesNothing() {
+        SavedDb.putItems(listOf(item(1L shl 20, "plan.pdf", 1_000, text = "#site drawings")))
+        assertEquals(4, SavedDb.count())
+        assertEquals(listOf("site"), SavedDb.tags()[1L shl 20])
+        val work = SavedDb.createFolder("Work")
+        SavedDb.place(listOf(1L shl 20), work)
+        SavedDb.trash(listOf(1L shl 20))
+        SavedDb.trash(listOf(1L shl 20))
+        SavedDb.restore(listOf(1L shl 20))
+        assertEquals(work, SavedDb.placements()[1L shl 20])
+        SavedDb.restore(listOf(1L shl 20))
+        assertEquals(work, SavedDb.placements()[1L shl 20])
+        assertEquals(0, SavedDb.removeItems(listOf(99L shl 20)))
+    }
+
+    @Test
     fun deletedMessagesLeaveEverywhere() {
         val work = SavedDb.createFolder("Work")
         SavedDb.place(listOf(1L shl 20), work)
@@ -133,14 +149,26 @@ class SavedDbTest {
         SavedDb.place(listOf(4L shl 20), mine)
         val present = SavedDb.items().mapTo(HashSet()) { it.msgId }
         val placed = SavedDb.importJson(json, present)
-        assertEquals(2, placed)
+        assertEquals(1, placed)
         val p = SavedDb.placements()
         val workNow = SavedDb.folders().first { it.name == "Work" }.id
         assertEquals(workNow, p[1L shl 20])
-        assertEquals(Folders.TRASH, p[3L shl 20])
+        // The trash is not brought back: that file waits in Unsorted.
+        assertNull(p[3L shl 20])
         assertEquals(mine, p[4L shl 20])
         assertEquals(setOf("Bills", "Mine", "Work"), SavedDb.folders().map { it.name }.toSet())
         assertEquals(0, SavedDb.importJson("""{"app":"Other","folders":[{"name":"X","items":[1048576]}]}""", present))
+    }
+
+    @Test
+    fun aFolderThatIsGoneMeansUnsorted() {
+        val work = SavedDb.createFolder("Work")
+        SavedDb.deleteFolder(work)
+        SavedDb.place(listOf(1L shl 20), work)
+        assertNull(SavedDb.placements()[1L shl 20])
+        val json = """{"app":"CloudRoll","folders":[{"name":"Trash","items":[1048576]},{"name":"  ","items":[2097152]}]}"""
+        assertEquals(0, SavedDb.importJson(json, setOf(1L shl 20, 2L shl 20)))
+        assertTrue(SavedDb.folders().isEmpty())
     }
 
     @Test

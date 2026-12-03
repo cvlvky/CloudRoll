@@ -83,8 +83,15 @@ object ChatCounts {
             val c = Tg.client ?: break
             val photos = count(c, id, SearchMessagesFilterPhoto())
             val videos = count(c, id, SearchMessagesFilterVideo())
-            // A chat Telegram won't count (a secret chat, or one you left) is remembered as unknown (-1).
-            val cc = ChatCount(photos ?: -1, videos ?: -1, now)
+            // Signed out or into another account while asking: the answer belongs to no one now.
+            if (!IndexSync.usable() || Tg.client !== c) break
+            // A chat Telegram won't count (a secret chat, or one you left) is remembered as unknown (-1)
+            // and asked again in an hour.
+            val cc = if (photos == null && videos == null) {
+                ChatCount(-1, -1, now - FRESH_MS + 60 * 60_000L)
+            } else {
+                ChatCount(photos ?: -1, videos ?: -1, now)
+            }
             runCatching { GalleryDb.saveChatCount(id, cc) }
             _counts.update { it + (id to cc) }
             delay(250)
@@ -130,4 +137,7 @@ object BestCount {
 
     /** True when nothing is known yet (not indexed, not counted). */
     fun unknown(indexed: AlbumRow?, server: ChatCount?): Boolean = indexed == null && (server == null || server.photos < 0)
+
+    /** True when Telegram was asked and couldn't say. */
+    fun failed(indexed: AlbumRow?, server: ChatCount?): Boolean = indexed == null && server != null && server.photos < 0 && server.videos < 0
 }

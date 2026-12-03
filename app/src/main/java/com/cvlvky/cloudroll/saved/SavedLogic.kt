@@ -29,7 +29,7 @@ enum class Category(val label: String) {
     companion object {
         private val DOC_EXTS = setOf(
             "pdf", "doc", "docx", "xls", "xlsx", "csv", "ppt", "pptx", "txt", "rtf", "odt", "ods", "odp",
-            "md", "epub", "pages", "numbers", "key", "dwg", "dxf", "json", "xml", "html", "htm",
+            "md", "epub", "mobi", "pages", "numbers", "key", "dwg", "dxf", "json", "xml", "html", "htm",
         )
         private val ARCHIVE_EXTS = setOf("zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz")
         private val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif", "jxl", "svg", "dng", "tif", "tiff")
@@ -49,14 +49,21 @@ enum class Category(val label: String) {
                 "audio" -> MUSIC
                 "voice" -> VOICE
                 "link" -> LINKS
+                // The file's extension decides first (an .epub is a book though its type says zip), then its type.
                 else -> when {
-                    ext == "apk" || ext == "apks" || ext == "xapk" || m == "application/vnd.android.package-archive" -> APPS
-                    ext in ARCHIVE_EXTS || m.contains("zip") || m.contains("rar") || m.contains("7z") -> ARCHIVES
-                    ext in IMAGE_EXTS || m.startsWith("image/") -> PHOTOS
-                    ext in VIDEO_EXTS || m.startsWith("video/") -> VIDEOS
-                    ext in AUDIO_EXTS || m.startsWith("audio/") -> MUSIC
-                    ext in DOC_EXTS || m.startsWith("text/") || m.contains("pdf") || m.contains("document") ||
+                    ext == "apk" || ext == "apks" || ext == "xapk" -> APPS
+                    ext in ARCHIVE_EXTS -> ARCHIVES
+                    ext in IMAGE_EXTS -> PHOTOS
+                    ext in VIDEO_EXTS -> VIDEOS
+                    ext in AUDIO_EXTS -> MUSIC
+                    ext in DOC_EXTS -> DOCUMENTS
+                    m == "application/vnd.android.package-archive" -> APPS
+                    m.startsWith("image/") -> PHOTOS
+                    m.startsWith("video/") -> VIDEOS
+                    m.startsWith("audio/") -> MUSIC
+                    m.startsWith("text/") || m.contains("pdf") || m.contains("document") || m.contains("epub") ||
                         m.contains("sheet") || m.contains("presentation") || m.contains("msword") -> DOCUMENTS
+                    m.contains("zip") || m.contains("rar") || m.contains("7z") || m.contains("compressed") -> ARCHIVES
                     else -> OTHER
                 }
             }
@@ -219,6 +226,20 @@ object SavedOrder {
             .map { g -> g.sortedByDescending { it.date } }
             .sortedByDescending { g -> g.first().size }
 
+    /**
+     * Which copy of a duplicate set to keep: one you put in a folder first, then the newest.
+     * [placed] is message id to folder ([Folders.TRASH] for the trash).
+     */
+    fun keepOne(group: List<SavedItem>, placed: Map<Long, Long>): SavedItem =
+        group.firstOrNull { placed[it.msgId].let { f -> f != null && f != Folders.TRASH } } ?: group.first()
+
+    /** All but the copy to keep, from every set: what "Keep one of each" moves to the trash. */
+    fun extraCopies(groups: List<List<SavedItem>>, placed: Map<Long, Long>): List<Long> =
+        groups.flatMap { g ->
+            val keep = keepOne(g, placed)
+            g.filter { it.msgId != keep.msgId }.map { it.msgId }
+        }
+
     /** Matches all words against the title, file name, caption, origin and link. */
     fun search(items: List<SavedItem>, query: String): List<SavedItem> {
         val words = query.lowercase(Locale.ROOT).split(Regex("\\s+")).filter { it.isNotBlank() }
@@ -331,6 +352,23 @@ object SavedViews {
     }
 
     fun size(items: List<SavedItem>): Long = items.sumOf { it.size }
+
+    /** Of [ids], only those in the trash: the only files that may be deleted for good. */
+    fun onlyTrash(ids: Collection<Long>, placed: Map<Long, Long>): List<Long> = ids.filter { placed[it] == Folders.TRASH }
+
+    /** Where a move starts from: the one place all [ids] share (null = Unsorted), or [MIXED]. */
+    fun commonPlace(ids: Collection<Long>, placed: Map<Long, Long>): Long? {
+        val places = ids.map { placed[it] }.toSet()
+        return if (places.size == 1) places.first() else MIXED
+    }
+
+    const val MIXED = Long.MIN_VALUE
+
+    /** A link as the phone can open it: "example.com/x" becomes "https://example.com/x". */
+    fun openable(url: String): String {
+        val u = url.trim()
+        return if (u.contains("://") || u.startsWith("mailto:") || u.startsWith("tel:")) u else "https://$u"
+    }
 }
 
 /** Words for the Saved tab's lists. */

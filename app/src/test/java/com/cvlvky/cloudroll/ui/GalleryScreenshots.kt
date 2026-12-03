@@ -215,10 +215,11 @@ class GalleryScreenshots {
             ChatPick(1, "Family trip", null, 1_240, 85),
             ChatPick(2, "Movie posters and trailers from the weekend channel", null, 8_412, 960),
             ChatPick(7, "Project updates", null, 0, 0, known = false),
-            ChatPick(3, "Recipes", null, 0, 23),
-            ChatPick(8, "Book club", null, 0, 0),
-            ChatPick(5, "Site photos", null, 3_015, 0),
             ChatPick(6, "Weekend cricket", null, 77, 12, archived = true),
+            ChatPick(8, "Book club", null, 0, 0),
+            ChatPick(9, "Old group", null, 0, 0, known = false, failed = true),
+            ChatPick(3, "Recipes", null, 0, 23),
+            ChatPick(5, "Site photos", null, 3_015, 0),
         )
         Column {
             Spacer(Modifier.height(120.dp))

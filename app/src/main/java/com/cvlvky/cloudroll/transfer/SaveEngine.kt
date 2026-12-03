@@ -49,10 +49,18 @@ object SaveEngine {
         val skipSaved: Boolean,
         val parts: List<TgMedia> = emptyList(),
         val joinedName: String = "",
+        /** From Download from links, which can wait for Wi-Fi. */
+        val fromLinks: Boolean = false,
     )
 
     /** A finished file for the Downloads screen: 1 saved, 0 skipped, -1 failed. */
-    data class Result(val name: String, val outcome: Int, val uri: String?, val mime: String, val note: String = "")
+    data class Result(val name: String, val outcome: Int, val uri: String?, val mime: String, val note: String = "", val id: Long = nextId()) {
+        private companion object {
+            private val counter = java.util.concurrent.atomic.AtomicLong()
+
+            fun nextId() = counter.incrementAndGet()
+        }
+    }
 
     val state = MutableStateFlow(State())
 
@@ -65,10 +73,10 @@ object SaveEngine {
     private var cancelled = false
 
     /** Adds files to the save queue and starts the transfer service. */
-    fun enqueue(ctx: Context, items: List<TgMedia>, folder: String, skipSaved: Boolean = false) {
+    fun enqueue(ctx: Context, items: List<TgMedia>, folder: String, skipSaved: Boolean = false, fromLinks: Boolean = false) {
         if (items.isEmpty()) return
         cancelled = false
-        items.forEach { queue.add(Item(it, folder, skipSaved)) }
+        items.forEach { queue.add(Item(it, folder, skipSaved, fromLinks = fromLinks)) }
         state.update { s ->
             if (s.running) s.copy(total = s.total + items.size) else State(running = true, total = items.size, message = "Starting")
         }
@@ -79,7 +87,7 @@ object SaveEngine {
     fun enqueueJoined(ctx: Context, parts: List<TgMedia>, joinedName: String, folder: String) {
         if (parts.size < 2) return
         cancelled = false
-        queue.add(Item(parts.first(), folder, false, parts, joinedName))
+        queue.add(Item(parts.first(), folder, false, parts, joinedName, fromLinks = true))
         state.update { s ->
             if (s.running) s.copy(total = s.total + 1) else State(running = true, total = 1, message = "Starting")
         }
@@ -112,12 +120,17 @@ object SaveEngine {
         true
     }
 
-    /** With "Only on Wi-Fi" on, waits for Wi-Fi. False when stopped while waiting. */
-    private suspend fun waitForWifi(ctx: Context): Boolean {
-        if (!Prefs.downloadWifiOnly.value) return true
+    /**
+     * Link downloads with "Only on Wi-Fi" on wait for Wi-Fi, for up to three hours. False when stopped
+     * or still no Wi-Fi by then.
+     */
+    private suspend fun waitForWifi(ctx: Context, item: Item): Boolean {
+        if (!item.fromLinks || !Prefs.downloadWifiOnly.value) return true
+        val giveUpAt = System.currentTimeMillis() + 3 * 60 * 60_000L
         while (!cancelled && metered(ctx)) {
+            if (System.currentTimeMillis() > giveUpAt) return false
             state.update { it.copy(currentName = "Waiting for Wi-Fi", currentPct = 0) }
-            delay(5_000)
+            delay(15_000)
         }
         return !cancelled
     }
@@ -126,38 +139,51 @@ object SaveEngine {
 
     suspend fun drain(ctx: Context) = mutex.withLock {
         state.update { it.copy(running = true) }
-        while (!cancelled) {
-            val item = queue.poll() ?: break
-            if (!waitForWifi(ctx)) break
-            val name = if (item.parts.isNotEmpty()) item.joinedName else item.media.displayName
-            state.update { it.copy(currentName = name, currentPct = 0) }
-            val (outcome, uri, note) = try {
-                if (item.parts.isNotEmpty()) joinParts(ctx, item) else saveOne(ctx, item)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Triple(-1, null, "Couldn't save it")
-            }
-            val mime = if (item.parts.isNotEmpty()) guessMime(item.joinedName) else item.media.mime
-            record(Result(if (item.parts.isNotEmpty()) item.joinedName else fileNameFor(item.media), outcome, uri?.toString(), mime, note))
-            state.update {
-                when (outcome) {
-                    1 -> it.copy(done = it.done + 1, saved = it.saved + 1)
-                    0 -> it.copy(done = it.done + 1, skipped = it.skipped + 1)
-                    else -> it.copy(done = it.done + 1, failed = it.failed + 1)
+        var gaveUpOnWifi = false
+        try {
+            while (!cancelled) {
+                val item = queue.poll() ?: break
+                val name = if (item.parts.isNotEmpty()) item.joinedName else item.media.displayName
+                val mime = if (item.parts.isNotEmpty()) guessMime(item.joinedName) else item.media.mime
+                val shownName = if (item.parts.isNotEmpty()) item.joinedName else fileNameFor(item.media)
+                if (item.fromLinks && (gaveUpOnWifi || !waitForWifi(ctx, item))) {
+                    if (cancelled) break
+                    // Waited hours for Wi-Fi: this and the link downloads after it are not done.
+                    gaveUpOnWifi = true
+                    record(Result(shownName, -1, null, mime, "No Wi-Fi for hours. Download it again from links"))
+                    state.update { it.copy(done = it.done + 1, failed = it.failed + 1) }
+                    continue
+                }
+                state.update { it.copy(currentName = name, currentPct = 0) }
+                val (outcome, uri, note) = try {
+                    if (item.parts.isNotEmpty()) joinParts(ctx, item) else saveOne(ctx, item)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Triple(-1, null, "Couldn't save it")
+                }
+                record(Result(shownName, outcome, uri?.toString(), mime, note))
+                state.update {
+                    when (outcome) {
+                        1 -> it.copy(done = it.done + 1, saved = it.saved + 1)
+                        0 -> it.copy(done = it.done + 1, skipped = it.skipped + 1)
+                        else -> it.copy(done = it.done + 1, failed = it.failed + 1)
+                    }
                 }
             }
-        }
-        state.update { s ->
-            val msg = buildString {
-                append(if (s.saved == 1) "1 file saved to your phone" else "${s.saved} files saved to your phone")
-                if (s.skipped > 0) append(", ${s.skipped} skipped")
-                if (s.failed > 0) append(", ${s.failed} failed")
-                append('.')
+        } finally {
+            val stopped = cancelled
+            state.update { s ->
+                val msg = buildString {
+                    append(if (s.saved == 1) "1 file saved to your phone" else "${s.saved} files saved to your phone")
+                    if (s.skipped > 0) append(", ${s.skipped} skipped")
+                    if (s.failed > 0) append(", ${s.failed} failed")
+                    append('.')
+                }
+                s.copy(running = false, message = if (stopped) "Stopped. $msg" else msg)
             }
-            s.copy(running = false, message = if (cancelled) "Stopped. $msg" else msg)
+            cancelled = false
         }
-        cancelled = false
     }
 
     /** Downloads one file with TDLib, showing how far it has got. */
@@ -195,7 +221,7 @@ object SaveEngine {
         var ok = false
         try {
             for ((i, part) in item.parts.withIndex()) {
-                if (cancelled || !waitForWifi(ctx)) return Triple(-1, null, "Stopped")
+                if (cancelled || !waitForWifi(ctx, item)) return Triple(-1, null, "Stopped")
                 state.update { it.copy(currentName = "${item.joinedName} · part ${i + 1} of ${item.parts.size}") }
                 val path = download(part, i, item.parts.size) ?: return Triple(-1, null, "Part ${i + 1} didn't download")
                 File(path).inputStream().use { it.copyTo(pending.out, 256 * 1024) }

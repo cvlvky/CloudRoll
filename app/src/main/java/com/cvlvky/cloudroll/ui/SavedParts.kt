@@ -60,7 +60,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -188,15 +187,22 @@ private fun SavedHeader(text: String, action: String? = null, onAction: () -> Un
 
 /** Reading Saved Messages for the first time, or why it stopped. */
 @Composable
-fun SavedStatusLine(loading: Boolean, read: Int, error: String?) {
+fun SavedStatusLine(loading: Boolean, read: Int, error: String?, onRetry: () -> Unit = {}) {
     if (!loading && error == null) return
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        Text(
-            error ?: if (read > 0) "Reading Saved Messages… ${SavedWords.count(read, "message", "messages")} so far" else "Reading Saved Messages…",
-            style = MaterialTheme.typography.bodySmall,
-            color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (error == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
+        if (error != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+                TextButton(onClick = onRetry) { Text("Try again") }
+            }
+        } else {
+            Text(
+                if (read > 0) "Reading Saved Messages… ${SavedWords.count(read, "file", "files")} found so far" else "Reading Saved Messages…",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
+        }
     }
 }
 
@@ -342,7 +348,8 @@ fun SavedThumb(item: SavedItem, picture: TgMedia?, modifier: Modifier) {
         } else {
             Icon(categoryIcon(item.category), null, tint = categoryColor(item.category), modifier = Modifier.size(24.dp))
         }
-        if (item.kind == "video" || item.kind == "gif" || item.category == Category.VIDEOS && file != null) {
+        // The play mark goes on a picture only; the plain video icon says enough on its own.
+        if ((file != null || picture?.mini != null) && (item.kind == "video" || item.kind == "gif" || item.category == Category.VIDEOS)) {
             Icon(
                 Icons.Filled.PlayArrow, null, tint = Color.White,
                 modifier = Modifier.size(22.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)).padding(2.dp),
@@ -475,7 +482,7 @@ fun SavedListContent(
     }
 }
 
-/** The "Move to" sheet: Unsorted, your folders, and a new folder. */
+/** The "Move to" sheet: Unsorted, your folders, and a new folder. [current] is where they are now (or a mix). */
 @Composable
 fun FolderPickerContent(folders: List<Folder>, current: Long?, count: Int, onPick: (Long?) -> Unit, onNew: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
@@ -530,7 +537,3 @@ fun savedHomeOf(d: com.cvlvky.cloudroll.saved.SavedData): SavedHome {
         duplicateWaste = com.cvlvky.cloudroll.saved.SavedViews.duplicateWaste(dupes),
     )
 }
-
-/** Small helper for remembering the first page. */
-@Composable
-fun rememberSavedHome(d: com.cvlvky.cloudroll.saved.SavedData): SavedHome = remember(d) { savedHomeOf(d) }

@@ -9,10 +9,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
@@ -41,6 +41,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -99,6 +100,21 @@ import java.time.ZoneId
 
 private const val MAX_SELECT = 2_000
 
+/** Everything read for the Saved tab, with its first page worked out off the main thread. */
+private class SavedLoaded(val data: SavedData, val home: SavedHome)
+
+/** What the Saved tab read last, so coming back from the viewer shows it at once. */
+private object SavedCache {
+    @Volatile
+    var data: SavedLoaded? = null
+
+    @Volatile
+    var version = -2L
+
+    @Volatile
+    var owner = 0L
+}
+
 /**
  * The Saved tab: Saved Messages as a drive. Files are sorted by kind, where they were forwarded
  * from and #tags, and you can put them in your own folders, move them to a trash, find copies,
@@ -130,17 +146,27 @@ fun SavedScreen() {
             version = it
         }
     }
-    val data by produceState<SavedData?>(null, version, savedChat) {
+    val data by produceState(SavedCache.data.takeIf { SavedCache.owner == savedChat }, version, savedChat) {
         if (version < 0) return@produceState
+        val cached = SavedCache.data
+        if (cached != null && SavedCache.version == version && SavedCache.owner == savedChat) {
+            value = cached
+            return@produceState
+        }
         value = withContext(Dispatchers.IO) {
-            if (!SavedSync.usable()) {
+            val read = if (!SavedSync.usable()) {
                 SavedData()
             } else {
-                runCatching { SavedData(SavedDb.items(), SavedDb.placements(), SavedDb.folders(), SavedDb.tags()) }.getOrDefault(value ?: SavedData())
+                runCatching { SavedData(SavedDb.items(), SavedDb.placements(), SavedDb.folders(), SavedDb.tags()) }.getOrNull() ?: value?.data ?: SavedData()
             }
+            SavedLoaded(read, savedHomeOf(read))
+        }.also {
+            SavedCache.data = it
+            SavedCache.version = version
+            SavedCache.owner = savedChat
         }
     }
-    val d = data ?: SavedData()
+    val d = data?.data ?: SavedData()
     val zone = remember { ZoneId.systemDefault() }
     val today = remember { LocalDate.now(zone) }
 
@@ -186,7 +212,8 @@ fun SavedScreen() {
     val listing = searching && query.isNotBlank() || place != null
     val placeItems = remember(d, place, query, searching) {
         when {
-            searching && query.isNotBlank() -> SavedOrder.search(SavedViews.of(d, SavedPlace(SavedPlace.Kind.ALL)), query)
+            // Search looks only inside the place that is open (all files from the first page).
+            searching && query.isNotBlank() -> SavedOrder.search(SavedViews.of(d, place ?: SavedPlace(SavedPlace.Kind.ALL)), query)
             place != null -> SavedViews.of(d, place)
             else -> emptyList()
         }
@@ -206,9 +233,11 @@ fun SavedScreen() {
     }
 
     // Pictures of the rows on screen (and a few more) come from Telegram, a page at a time.
-    val listState = rememberLazyListState()
-    val gridState = rememberLazyGridState()
-    LaunchedEffect(shown, grid, savedChat) {
+    // Each place keeps its own scroll position.
+    val scrollKey = placeRaw + if (searching) "|search" else ""
+    val listState = rememberSaveable(scrollKey, saver = LazyListState.Saver) { LazyListState() }
+    val gridState = rememberSaveable(scrollKey, saver = LazyGridState.Saver) { LazyGridState() }
+    LaunchedEffect(shown, grid, savedChat, listState, gridState) {
         if (savedChat == 0L) return@LaunchedEffect
         snapshotFlow {
             val keys = if (grid && groups == null) gridState.layoutInfo.visibleItemsInfo.map { it.key } else listState.layoutInfo.visibleItemsInfo.map { it.key }
@@ -231,7 +260,7 @@ fun SavedScreen() {
 
     fun openItem(item: SavedItem) {
         if (item.kind == "link") {
-            openUrl(ctx, item.url)
+            openUrl(ctx, SavedViews.openable(item.url))
             return
         }
         scope.launch {
@@ -275,7 +304,12 @@ fun SavedScreen() {
         if (ids.isEmpty()) return
         scope.launch {
             withContext(Dispatchers.IO) { SavedSync.trash(ids) }
-            val r = snackbar.showSnackbar("${SavedWords.count(ids.size, "file", "files")} moved to Trash", actionLabel = "Undo", withDismissAction = true)
+            val r = snackbar.showSnackbar(
+                "${SavedWords.count(ids.size, "file", "files")} moved to Trash",
+                actionLabel = "Undo",
+                withDismissAction = true,
+                duration = SnackbarDuration.Long,
+            )
             if (r == SnackbarResult.ActionPerformed) withContext(Dispatchers.IO) { SavedSync.restore(ids) }
         }
     }
@@ -417,7 +451,7 @@ fun SavedScreen() {
                             if (dupes) {
                                 DropdownMenuItem(text = { Text("Keep one of each, trash the rest") }, enabled = !groups.isNullOrEmpty(), onClick = {
                                     menu = false
-                                    trashWithUndo(groups.orEmpty().flatMap { g -> g.drop(1).map { it.msgId } })
+                                    trashWithUndo(SavedOrder.extraCopies(groups.orEmpty(), d.placed))
                                 })
                             }
                         }
@@ -505,7 +539,7 @@ fun SavedScreen() {
                     }
                 }
                 d.items.isEmpty() && !status.loading -> Column {
-                    SavedStatusLine(status.loading, status.read, status.error)
+                    SavedStatusLine(status.loading, status.read, status.error) { SavedSync.refresh() }
                     EmptyState(
                         Icons.Filled.Bookmark,
                         "Saved Messages is empty",
@@ -514,10 +548,9 @@ fun SavedScreen() {
                     ) { upload.launch(arrayOf("*/*")) }
                 }
                 else -> {
-                    val home = rememberSavedHome(d)
                     SavedHomeContent(
-                        home = home,
-                        status = { SavedStatusLine(status.loading, status.read, status.error) },
+                        home = data?.home ?: savedHomeOf(d),
+                        status = { SavedStatusLine(status.loading, status.read, status.error) { SavedSync.refresh() } },
                         onOpen = { open(it) },
                         onFolderMenu = { folderMenu = it },
                         onNewFolder = {
@@ -545,10 +578,9 @@ fun SavedScreen() {
 
     moving?.let { ids ->
         ModalBottomSheet(onDismissRequest = { moving = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-            val current = if (ids.size == 1) d.placed[ids.first()] else null
             FolderPickerContent(
                 folders = d.folders,
-                current = if (place?.kind == SavedPlace.Kind.FOLDER) place.id else current,
+                current = SavedViews.commonPlace(ids, d.placed),
                 count = ids.size,
                 onPick = { folder ->
                     moving = null
@@ -646,8 +678,15 @@ fun SavedScreen() {
                     deletingForever = null
                     selection.clear()
                     scope.launch {
-                        val ok = SavedSync.deleteForever(ids)
-                        toast(ctx, if (ok) "Deleted" else "Some files couldn't be deleted")
+                        val n = SavedSync.deleteForever(ids)
+                        toast(
+                            ctx,
+                            when (n) {
+                                ids.size -> "Deleted"
+                                0 -> "Couldn't delete them. Check your connection and try again."
+                                else -> "Deleted $n of ${ids.size}"
+                            },
+                        )
                     }
                 }) { Text("Delete forever", color = MaterialTheme.colorScheme.error) }
             },

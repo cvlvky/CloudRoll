@@ -627,6 +627,8 @@ data class ChatPick(
     /** False while the chat is neither indexed nor counted yet. */
     val known: Boolean = true,
     val archived: Boolean = false,
+    /** Telegram couldn't count it (a secret chat, or one you left). */
+    val failed: Boolean = false,
 )
 
 /** Tick the chats the gallery should show; none ticked shows every chat. */
@@ -695,7 +697,7 @@ fun ChatChooserContent(
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                         Text(c.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
                         Text(
-                            GalleryWords.pickLine(c.photos, c.videos, c.known, c.archived),
+                            GalleryWords.pickLine(c.photos, c.videos, c.known, c.archived, c.failed),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -807,6 +809,7 @@ fun chooserPicks(
             c.id, titleOf(c.id), c, p, v,
             known = !BestCount.unknown(idx[c.id], counts[c.id]),
             archived = c.order == 0L && c.archiveOrder != 0L && c.id != savedId,
+            failed = BestCount.failed(idx[c.id], counts[c.id]),
         )
     }
     for (a in indexed) {
