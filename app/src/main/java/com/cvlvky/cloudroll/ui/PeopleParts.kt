@@ -88,7 +88,8 @@ fun PeopleStatus(state: FaceScan.State, enabled: Boolean, people: Int, onTurnOn:
                 !enabled -> {
                     Text("Group photos by faces", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "CloudRoll can find the faces in the photos of your chats, groups and Saved Messages and put each person's photos together.",
+                        "CloudRoll can find the faces in the photos of your chats, groups and Saved Messages and put each person's photos together. " +
+                            "It looks on Wi-Fi while the app is open and while your phone charges.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 4.dp),

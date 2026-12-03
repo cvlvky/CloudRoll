@@ -103,7 +103,7 @@ object Prefs {
     val starred = strings("starred")
 
     /** People: faces in your photos are found and grouped, on this phone. */
-    val faceGroups = bool("face_groups", true)
+    val faceGroups = bool("face_groups", false)
     /** People may download photos on mobile data too (normally Wi-Fi only). */
     val faceMobile = bool("face_mobile", false)
     /** People looks at channels' photos too (normally chats, groups and Saved Messages). */

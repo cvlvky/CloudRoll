@@ -131,6 +131,7 @@ object TileCache {
                     if (Tg.online.value) {
                         val gone = chunk.filter { it !in seen }
                         val removed = if (gone.isNotEmpty() && gone.size < chunk.size) {
+                            com.cvlvky.cloudroll.faces.FaceScan.messagesDeleted(chatId, gone.toLongArray())
                             runCatching { GalleryDb.remove(chatId, gone.toLongArray()) }.getOrDefault(0)
                         } else {
                             0

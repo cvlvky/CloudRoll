@@ -145,9 +145,14 @@ fun ViewerScreen(listId: Int, start: Int) {
         val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
         controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller?.hide(WindowInsetsCompat.Type.systemBars())
+        ViewerBars.open++
         onDispose {
-            controller?.show(WindowInsetsCompat.Type.systemBars())
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            // Screens overlap while they slide: the bars come back only when the last viewer closes.
+            if (--ViewerBars.open <= 0) {
+                ViewerBars.open = 0
+                controller?.show(WindowInsetsCompat.Type.systemBars())
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
         }
     }
     LaunchedEffect(pager.currentPage) { zoomed = false }
@@ -383,11 +388,21 @@ private fun streamType(m: TgMedia): String? {
     return t.takeIf { it.startsWith("video/") || it.startsWith("audio/") }
 }
 
+/** How many viewers are on screen (two for a moment while one slides out and another in). */
+private object ViewerBars {
+    var open = 0
+}
+
 private fun savePosition(m: TgMedia, player: Player) {
     if (m.kind == Kind.GIF) return
     val pos = player.currentPosition
     val dur = player.duration.takeIf { it > 0 } ?: 0L
     if (pos <= 0) return
+    // Songs and clips start from the beginning each time, and stay out of Continue watching.
+    if (dur in 1 until 10 * 60_000L) {
+        Db.removePosition(m.key)
+        return
+    }
     if (dur > 0 && pos >= dur * 0.94) {
         Db.removePosition(m.key)
         return
@@ -451,7 +466,8 @@ private fun VideoPage(m: TgMedia, active: Boolean, showControls: Boolean, onCont
             savePosition(m, player)
             player.removeListener(listener)
             ActiveVideo.clear(player)
-            ActiveVideo.sync(activity, false)
+            // The next video may already be playing (Play all, or screens overlapping as they slide).
+            ActiveVideo.sync(activity, ActiveVideo.isPlaying())
             player.release()
         }
     }

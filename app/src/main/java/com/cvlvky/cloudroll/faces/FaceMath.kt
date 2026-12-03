@@ -109,13 +109,15 @@ object FaceMath {
     /**
      * Which people to join, most alike first: each pair at least [threshold] alike, never two people
      * you named, never a [locked] one, and each person in one join at most per pass. The second of
-     * each pair goes into the first; a named person is always the one kept.
+     * each pair goes into the first; a named person is always the one kept. With [only], just pairs
+     * where at least one of them is in it (the people who changed since the last pass).
      */
     fun mergePairs(
         people: List<Pair<Long, FloatArray>>,
         named: Set<Long>,
         locked: Set<Long> = emptySet(),
         threshold: Float = MERGE,
+        only: Set<Long>? = null,
     ): List<Pair<Long, Long>> {
         val centres = people.filter { it.first !in locked }.map { it.first to normalize(it.second) }
         val candidates = ArrayList<Triple<Long, Long, Float>>()
@@ -123,6 +125,7 @@ object FaceMath {
             for (j in i + 1 until centres.size) {
                 val (a, va) = centres[i]
                 val (b, vb) = centres[j]
+                if (only != null && a !in only && b !in only) continue
                 if (a in named && b in named) continue
                 val s = dot(va, vb)
                 if (s >= threshold) candidates += Triple(a, b, s)

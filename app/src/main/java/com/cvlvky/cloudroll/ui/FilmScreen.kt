@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Movie
@@ -20,16 +21,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cvlvky.cloudroll.gallery.TileCache
 import com.cvlvky.cloudroll.movies.TgMovies
 import com.cvlvky.cloudroll.tg.Tg
-import com.cvlvky.cloudroll.tg.TgMedia
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
 /**
  * A film TMDB doesn't know (or with no key), or a series: every copy or episode in your chats.
@@ -45,9 +49,20 @@ fun FilmScreen(key: String, show: Boolean) {
         film?.copies ?: series?.episodes?.sortedWith(compareBy({ it.season ?: 0 }, { it.episode ?: 0 }, { it.date })).orEmpty()
     }
     val title = film?.title ?: series?.title ?: ""
-    var media by remember(key) { mutableStateOf<Map<String, TgMedia>>(emptyMap()) }
-    LaunchedEffect(copies) {
-        media = TileCache.resolve(copies.take(400).map { it.chatId to it.msgId }).associateBy { it.key }
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val state = rememberLazyListState()
+    // Pictures for the rows on screen (and a few below), however long the series is.
+    LaunchedEffect(copies, state) {
+        snapshotFlow { state.layoutInfo.visibleItemsInfo.map { it.index } }
+            .distinctUntilChanged()
+            .collectLatest { idx ->
+                if (idx.isEmpty()) return@collectLatest
+                // Row 0 is the note above the list.
+                val from = (idx.first() - 1).coerceIn(0, copies.size)
+                val to = minOf(copies.size, idx.last() + 20)
+                if (from < to) TileCache.ensureKeys(copies.subList(from, to).map { it.chatId to it.msgId })
+            }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -73,7 +88,7 @@ fun FilmScreen(key: String, show: Boolean) {
             )
             return@Column
         }
-        LazyColumn(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), state = state) {
             item(key = "note") {
                 Text(
                     if (show) "Tap an episode to play; the next one follows." else "Best quality first. Tap a copy to play it.",
@@ -84,10 +99,13 @@ fun FilmScreen(key: String, show: Boolean) {
             }
             itemsIndexed(copies, key = { _, c -> c.key }) { i, c ->
                 Column(Modifier.animateItem()) {
-                    CopyRow(c, media[c.key], Tg.chatTitle(c.chatId), copyLabel(c, i)) {
-                        val list = copies.mapNotNull { media[it.key] }
-                        val at = list.indexOfFirst { it.key == c.key }
-                        if (at >= 0) openViewer(list, at, playAll = show)
+                    CopyRow(c, TileCache[c.key], Tg.chatTitle(c.chatId), copyLabel(c, i)) {
+                        scope.launch {
+                            // Every episode, so the next one follows.
+                            val list = TileCache.resolve(copies.map { it.chatId to it.msgId })
+                            val at = list.indexOfFirst { it.key == c.key }
+                            if (at >= 0) openViewer(list, at, playAll = show) else toast(ctx, "This video is no longer in the chat")
+                        }
                     }
                     HorizontalDivider(Modifier.padding(start = 124.dp))
                 }

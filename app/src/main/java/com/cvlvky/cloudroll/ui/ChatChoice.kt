@@ -28,11 +28,15 @@ import com.cvlvky.cloudroll.tg.Repo
 import com.cvlvky.cloudroll.tg.Tg
 import com.cvlvky.cloudroll.tg.TgMedia
 
-/** The ticked chats of a choice (Music's, Video songs') as ids. */
+/** The ticked chats of a choice (Music's, Video songs') as ids, leaving out chats hidden since. */
 @Composable
 fun rememberChosen(pref: Pref<Set<String>>): Set<Long> {
     val raw by pref.flow.collectAsState()
-    return remember(raw) { raw.mapNotNull { it.toLongOrNull() }.toSet() }
+    val hiddenRaw by Prefs.hiddenChats.flow.collectAsState()
+    return remember(raw, hiddenRaw) {
+        val hidden = hiddenRaw.mapNotNull { it.toLongOrNull() }.toSet()
+        raw.mapNotNull { it.toLongOrNull() }.filterTo(HashSet()) { it !in hidden }
+    }
 }
 
 /** A sheet to tick chats, with how many songs or videos each one has. */

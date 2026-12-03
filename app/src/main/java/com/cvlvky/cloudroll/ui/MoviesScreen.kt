@@ -127,16 +127,19 @@ fun MoviesScreen() {
     val lib by TgMovies.library.collectAsState()
     val index by IndexSync.status.collectAsState()
     val version by IndexSync.version.collectAsState()
+    val hidden by Prefs.hiddenChats.flow.collectAsState()
     LaunchedEffect(Unit) { IndexSync.start() }
-    // New videos indexed, a key added, or Refresh: the library is built again (once things settle).
-    LaunchedEffect(version, tmdbKey, refresh) {
+    // New videos indexed, a key added, a chat hidden, or Refresh: the library is built again (once things settle).
+    LaunchedEffect(version, tmdbKey, refresh, hidden) {
         if (lib.ready) delay(1_500)
-        TgMovies.requestRefresh()
+        // Coming back to the tab with nothing new doesn't build it again.
+        TgMovies.requestRefresh(key = listOf(version, tmdbKey, refresh, hidden))
     }
     val films = remember(lib.films, sort, query) { FilmLibrary.sort(FilmLibrary.search(lib.films, query), sort) }
     val shows = remember(lib.shows, query) {
         val q = TitleParser.norm(query)
-        if (q.isBlank()) lib.shows else lib.shows.filter { TitleParser.norm(it.title).contains(q) }
+        // A series' key is its cleaned name.
+        if (q.isBlank()) lib.shows else lib.shows.filter { it.key.contains(q) }
     }
     val state = rememberLazyGridState()
     // Films without a poster and series show the video's own picture, fetched for the cards on screen.

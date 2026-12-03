@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import com.cvlvky.cloudroll.data.Prefs
 import com.cvlvky.cloudroll.faces.FaceDb
 import com.cvlvky.cloudroll.faces.FaceScan
+import com.cvlvky.cloudroll.faces.FaceScheduler
 import com.cvlvky.cloudroll.faces.Person
 import com.cvlvky.cloudroll.gallery.GalleryWords
 import com.cvlvky.cloudroll.gallery.TileCache
@@ -88,16 +89,22 @@ private fun cardOf(p: Person) = PersonCard(p.id, p.name, p.photos, if (p.cover !
 /** People, inside the gallery: everyone found in two or more photos. */
 @Composable
 fun PeopleTab() {
+    val ctx = LocalContext.current
     val enabled by Prefs.faceGroups.flow.collectAsState()
     val scan by FaceScan.state.collectAsState()
     var showHidden by rememberSaveable { mutableStateOf(false) }
     val version by FaceScan.version.collectAsState()
+    val hiddenChats by Prefs.hiddenChats.flow.collectAsState()
     LaunchedEffect(enabled) { if (enabled) FaceScan.start() }
-    val all by produceState<List<PersonCard>?>(null, version) {
+    val all by produceState<List<PersonCard>?>(null, version, hiddenChats) {
         // While a scan runs the list changes often: wait a moment so it doesn't flicker.
         if (value != null) delay(400)
         value = withContext(Dispatchers.IO) {
-            if (FaceScan.usable()) runCatching { FaceDb.people(minPhotos = 2).map(::cardOf) }.getOrDefault(emptyList()) else emptyList()
+            if (FaceScan.usable()) {
+                runCatching { FaceDb.people(minPhotos = 2, exclude = FaceScan.hiddenChats()).map(::cardOf) }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
         }
     }
     val people = all
@@ -117,6 +124,7 @@ fun PeopleTab() {
                 onTurnOn = {
                     Prefs.faceGroups.value = true
                     FaceScan.start()
+                    FaceScheduler.update(ctx)
                 },
                 onMobile = { FaceScan.allowMobileNow() },
             )
@@ -130,9 +138,11 @@ fun PersonScreen(id: Long) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val version by FaceScan.version.collectAsState()
-    val person by produceState<PersonCard?>(null, version) { value = withContext(Dispatchers.IO) { runCatching { FaceDb.person(id)?.let(::cardOf) }.getOrNull() } }
+    val person by produceState<PersonCard?>(null, version) {
+        value = withContext(Dispatchers.IO) { runCatching { FaceDb.person(id, FaceScan.hiddenChats())?.let(::cardOf) }.getOrNull() }
+    }
     val photos by produceState<List<Triple<Long, Long, Int>>?>(null, version) {
-        value = withContext(Dispatchers.IO) { runCatching { FaceDb.photosOf(id) }.getOrDefault(emptyList()) }
+        value = withContext(Dispatchers.IO) { runCatching { FaceDb.photosOf(id, FaceScan.hiddenChats()) }.getOrDefault(emptyList()) }
     }
     val selection = remember { mutableStateListOf<String>() }
     var renaming by remember { mutableStateOf(false) }
@@ -354,7 +364,7 @@ fun PersonPhotos(
 private fun MergeSheet(id: Long, onDismiss: () -> Unit, onPick: (PersonCard) -> Unit) {
     val others by produceState<List<PersonCard>?>(null) {
         value = withContext(Dispatchers.IO) {
-            runCatching { FaceDb.people(minPhotos = 1).filter { it.id != id }.take(300).map(::cardOf) }.getOrDefault(emptyList())
+            runCatching { FaceDb.people(minPhotos = 1, exclude = FaceScan.hiddenChats()).filter { it.id != id }.take(300).map(::cardOf) }.getOrDefault(emptyList())
         }
     }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {

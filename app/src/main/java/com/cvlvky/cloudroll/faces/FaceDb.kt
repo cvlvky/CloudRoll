@@ -21,7 +21,7 @@ data class FaceRow(
 )
 
 /** A person's running sum of faces, for comparing new faces. */
-data class PersonSum(val id: Long, val sum: FloatArray, val count: Int, val named: Boolean, val locked: Boolean)
+data class PersonSum(val id: Long, val sum: FloatArray, val count: Int, val named: Boolean, val locked: Boolean, val hidden: Boolean = false)
 
 /**
  * faces.db: the faces found in your photos and the people they are grouped into. Everything stays
@@ -174,8 +174,10 @@ object FaceDb {
 
     fun sums(): List<PersonSum> {
         val out = ArrayList<PersonSum>()
-        db.rawQuery("SELECT id, sum, count, name, locked FROM people WHERE count > 0", null).use { c ->
-            while (c.moveToNext()) out += PersonSum(c.getLong(0), FaceMath.fromBytes(c.getBlob(1)), c.getInt(2), c.getString(3).isNotBlank(), c.getInt(4) != 0)
+        db.rawQuery("SELECT id, sum, count, name, locked, hidden FROM people WHERE count > 0", null).use { c ->
+            while (c.moveToNext()) {
+                out += PersonSum(c.getLong(0), FaceMath.fromBytes(c.getBlob(1)), c.getInt(2), c.getString(3).isNotBlank(), c.getInt(4) != 0, c.getInt(5) != 0)
+            }
         }
         return out
     }
@@ -190,15 +192,20 @@ object FaceDb {
     fun coverQuality(id: Long): Float =
         db.rawQuery("SELECT cover_quality FROM people WHERE id = ?", arrayOf(id.toString())).use { c -> if (c.moveToFirst()) c.getFloat(0) else 0f }
 
+    /** "AND f.chat_id NOT IN (…)" for chats left out (hidden ones); numbers only. */
+    private fun notIn(chats: Collection<Long>): String = if (chats.isEmpty()) "" else " AND f.chat_id NOT IN (${chats.joinToString(",")})"
+
     /**
-     * People in at least [minPhotos] photos, named ones first, then the ones in most photos. The
-     * number is written into the query: SQLite would compare a bound "2" as text, and never match.
+     * People in at least [minPhotos] photos, named ones first, then the ones in most photos, counting
+     * only photos outside [exclude] chats. The number is written into the query: SQLite would compare
+     * a bound "2" as text, and never match.
      */
-    fun people(minPhotos: Int = 2, includeHidden: Boolean = true): List<Person> {
+    fun people(minPhotos: Int = 2, includeHidden: Boolean = true, exclude: Collection<Long> = emptyList()): List<Person> {
         val out = ArrayList<Person>()
         db.rawQuery(
             "SELECT p.id, p.name, p.hidden, COUNT(DISTINCT f.chat_id || ':' || f.msg_id) AS n, p.cover FROM people p " +
-                "JOIN faces f ON f.person = p.id GROUP BY p.id HAVING n >= $minPhotos ORDER BY (p.name = '') ASC, n DESC, p.id ASC",
+                "JOIN faces f ON f.person = p.id WHERE 1 = 1${notIn(exclude)} GROUP BY p.id HAVING n >= $minPhotos " +
+                "ORDER BY (p.name = '') ASC, n DESC, p.id ASC",
             null,
         ).use { c ->
             while (c.moveToNext()) {
@@ -209,12 +216,15 @@ object FaceDb {
         return out
     }
 
-    fun person(id: Long): Person? = people(minPhotos = 1).firstOrNull { it.id == id }
+    fun person(id: Long, exclude: Collection<Long> = emptyList()): Person? = people(minPhotos = 1, exclude = exclude).firstOrNull { it.id == id }
 
-    /** The photos a person is in, newest first, as (chat, message, date). */
-    fun photosOf(person: Long): List<Triple<Long, Long, Int>> {
+    /** The photos a person is in, newest first, as (chat, message, date), leaving out [exclude] chats. */
+    fun photosOf(person: Long, exclude: Collection<Long> = emptyList()): List<Triple<Long, Long, Int>> {
         val out = ArrayList<Triple<Long, Long, Int>>()
-        db.rawQuery("SELECT DISTINCT chat_id, msg_id, date FROM faces WHERE person = ? ORDER BY date DESC, msg_id DESC", arrayOf(person.toString())).use { c ->
+        db.rawQuery(
+            "SELECT DISTINCT chat_id, msg_id, date FROM faces f WHERE person = ?${notIn(exclude)} ORDER BY date DESC, msg_id DESC",
+            arrayOf(person.toString()),
+        ).use { c ->
             while (c.moveToNext()) out += Triple(c.getLong(0), c.getLong(1), c.getInt(2))
         }
         return out
@@ -246,9 +256,9 @@ object FaceDb {
         db.update("people", ContentValues().apply { put("hidden", if (hidden) 1 else 0) }, "id = ?", arrayOf(id.toString()))
     }
 
-    /** [from]'s faces become [into]'s; [from] goes. The sums are added. */
+    /** [from]'s faces become [into]'s; [from] goes. The sums are added. Nothing happens if either is gone. */
     fun merge(into: Long, from: Long) {
-        if (into == from) return
+        if (into == from || sumOf(into) == null || sumOf(from) == null) return
         val d = db
         d.beginTransaction()
         try {
@@ -302,6 +312,56 @@ object FaceDb {
         } finally {
             d.endTransaction()
         }
+    }
+
+    // ---- Messages deleted in Telegram ----
+
+    private fun msgIn(ids: LongArray): String = ids.joinToString(",")
+
+    /** True when any of these messages has faces. */
+    fun hasFaces(chatId: Long, msgIds: LongArray): Boolean {
+        if (msgIds.isEmpty()) return false
+        return db.rawQuery("SELECT 1 FROM faces WHERE chat_id = $chatId AND msg_id IN (${msgIn(msgIds)}) LIMIT 1", null).use { it.moveToFirst() }
+    }
+
+    /** Forgets that these messages were looked at (they have no faces). */
+    fun forgetScanned(chatId: Long, msgIds: LongArray) {
+        if (msgIds.isEmpty()) return
+        db.execSQL("DELETE FROM scanned WHERE chat_id = $chatId AND msg_id IN (${msgIn(msgIds)})")
+    }
+
+    /**
+     * These messages are gone: their faces leave their people (sums and pictures follow), and they
+     * are forgotten. Returns the ids of the faces removed, so their picture files can go too.
+     */
+    fun removeMessages(chatId: Long, msgIds: LongArray): List<Long> {
+        if (msgIds.isEmpty()) return emptyList()
+        val gone = faces("chat_id = $chatId AND msg_id IN (${msgIn(msgIds)})", emptyArray())
+        val d = db
+        d.beginTransaction()
+        try {
+            for ((person, list) in gone.groupBy { it.person }) {
+                sumOf(person)?.let { (s, n) ->
+                    list.forEach { FaceMath.subtract(s, it.emb) }
+                    saveSum(person, s, (n - list.size).coerceAtLeast(0))
+                }
+            }
+            d.execSQL("DELETE FROM faces WHERE chat_id = $chatId AND msg_id IN (${msgIn(msgIds)})")
+            d.execSQL("DELETE FROM scanned WHERE chat_id = $chatId AND msg_id IN (${msgIn(msgIds)})")
+            // A person whose picture was one of these gets their best other one.
+            val removed = gone.mapTo(HashSet()) { it.id }
+            for (person in gone.mapTo(HashSet()) { it.person }) {
+                val cover = d.rawQuery("SELECT cover FROM people WHERE id = ?", arrayOf(person.toString())).use { c -> if (c.moveToFirst()) c.getLong(0) else 0L }
+                if (cover in removed) {
+                    val best = bestCrop(person)
+                    if (best != null) setCover(person, best.first, best.second) else setCover(person, 0, 0f)
+                }
+            }
+            d.setTransactionSuccessful()
+        } finally {
+            d.endTransaction()
+        }
+        return gone.map { it.id }
     }
 
     // ---- Small settings and clearing ----

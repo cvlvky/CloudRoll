@@ -77,5 +77,9 @@ class FaceMathTest {
         assertEquals(listOf(5L to 1L), FaceMath.mergePairs(listOf(1L to vec(0.01f, 1f), 5L to vec(0f, 1f)), named = setOf(5L)))
         // "Not this person" groups are never joined by themselves.
         assertTrue(FaceMath.mergePairs(listOf(1L to vec(1f), 2L to vec(1f)), named = emptySet(), locked = setOf(2L)).isEmpty())
+        // Only pairs with someone who changed since the last pass are looked at.
+        val alike = listOf(1L to vec(1f), 2L to vec(1f), 3L to vec(0f, 1f), 4L to vec(0f, 1f))
+        assertEquals(listOf(3L to 4L), FaceMath.mergePairs(alike, named = emptySet(), only = setOf(4L)))
+        assertTrue(FaceMath.mergePairs(alike, named = emptySet(), only = emptySet()).isEmpty())
     }
 }

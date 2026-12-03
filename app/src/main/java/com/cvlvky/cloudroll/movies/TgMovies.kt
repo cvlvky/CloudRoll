@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -54,50 +55,72 @@ object TgMovies {
     val library = MutableStateFlow(Library())
     private val mutex = Mutex()
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    private val refreshLock = Any()
+    private val batchLock = Any()
     private var refreshJob: kotlinx.coroutines.Job? = null
-
-    @Volatile
     private var again = false
+    private var lastKey: Any? = null
+
+    /** Goes up when the library is emptied (signed out, another account): older builds then keep their results to themselves. */
+    @Volatile
+    private var generation = 0
+
+    /** No TMDB lookups until then, after TMDB couldn't be reached. */
+    @Volatile
+    private var tmdbPausedUntil = 0L
 
     /**
-     * Asks for the library to be built again (new videos were indexed, a key was added). A build that
-     * is running finishes first (its TMDB lookups are not thrown away), then one more runs.
+     * Asks for the library to be built again (new videos indexed, a key added, a chat hidden). With a
+     * [key], nothing happens when the library was already built for the same key. A build that is
+     * running finishes first (its TMDB lookups are kept), then one more runs.
      */
-    fun requestRefresh() {
-        synchronized(this) {
-            if (refreshJob?.isActive == true) {
-                again = true
-                return
-            }
+    fun requestRefresh(key: Any? = null) {
+        synchronized(refreshLock) {
+            if (key != null && key == lastKey && library.value.ready) return
+            lastKey = key
+            again = true
+            if (refreshJob?.isActive == true) return
             refreshJob = scope.launch {
-                do {
-                    again = false
+                while (true) {
+                    synchronized(refreshLock) {
+                        if (!again) {
+                            refreshJob = null
+                            return@launch
+                        }
+                        again = false
+                    }
                     refreshLibrary()
-                } while (again)
+                }
             }
         }
     }
 
     /** Signed out or another account: the library goes. */
     fun clearLibrary() {
-        synchronized(this) {
+        synchronized(refreshLock) {
+            generation++
             refreshJob?.cancel()
             refreshJob = null
+            again = false
+            lastKey = null
         }
         library.value = Library()
     }
     private val inFlight = Semaphore(4)
 
-    /** Looks a cleaned file name up on TMDB once, then remembers the answer. */
-    suspend fun match(p: ParsedName): Match? {
+    /**
+     * Looks a cleaned file name up on TMDB once, then remembers the answer. Throws when TMDB can't be
+     * reached (so it is asked again later, not remembered as "no match").
+     */
+    private suspend fun lookUp(p: ParsedName): Match? {
         if (p.isEpisode || !Tmdb.hasKey()) return null
         Db.match(p.key)?.let { m ->
             // "No match" is checked again after a week: TMDB adds new films every day.
             if (m.tmdbId != 0 || System.currentTimeMillis() - m.checkedAt < 7 * 24 * 3600_000L) return m.takeIf { it.tmdbId != 0 }
         }
         val found = inFlight.withPermit {
-            runCatching { Tmdb.search(p.title, p.year).ifEmpty { if (p.year != null) Tmdb.search(p.title) else emptyList() } }.getOrNull()
-        } ?: return null
+            Tmdb.search(p.title, p.year).ifEmpty { if (p.year != null) Tmdb.search(p.title) else emptyList() }
+        }
         val best = found
             .map { m -> m to maxOf(TitleParser.similarity(p.title, m.title), TitleParser.similarity(p.title, m.originalTitle)) }
             .filter { (m, score) ->
@@ -110,6 +133,15 @@ object TgMovies {
         val match = Match(p.key, best?.id ?: 0, best?.title.orEmpty(), best?.year ?: 0, best?.poster.orEmpty(), System.currentTimeMillis())
         Db.saveMatch(match)
         return match.takeIf { it.tmdbId != 0 }
+    }
+
+    /** Looks a cleaned file name up on TMDB once, then remembers the answer; null when unknown or unreachable. */
+    suspend fun match(p: ParsedName): Match? = try {
+        lookUp(p)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
     }
 
     /** The film a Telegram video is, if its name or caption says. */
@@ -128,42 +160,63 @@ object TgMovies {
      */
     suspend fun refreshLibrary(): Unit = withContext(Dispatchers.IO) {
         if (!com.cvlvky.cloudroll.gallery.GalleryDb.ready || !com.cvlvky.cloudroll.gallery.IndexSync.usable()) return@withContext
-        if (!mutex.tryLock()) return@withContext
-        try {
-            val hidden = Prefs.hiddenChats.value.mapNotNull { it.toLongOrNull() }.toSet()
-            val (films, shows) = FilmLibrary.build(com.cvlvky.cloudroll.gallery.GalleryDb.longVideos(hidden))
-            // What TMDB said before comes from the phone at once.
-            val known = films.map { f -> Db.match(f.key)?.takeIf { it.tmdbId != 0 }?.let { m -> FilmLibrary.withMatch(f, m.tmdbId, m.title, m.year, m.poster) } ?: f }
-            library.value = Library(FilmLibrary.mergeSame(known), shows, ready = true)
-            if (!Prefs.findMovies.value || !Tmdb.hasKey()) return@withContext
-            val todo = known.filter { it.tmdbId == 0 && stale(it.key) }
-            if (todo.isEmpty()) return@withContext
-            library.value = library.value.copy(toCheck = todo.size)
-            var checked = 0
-            val updated = known.associateBy { it.key }.toMutableMap()
-            coroutineScope {
-                todo.map { f ->
-                    async {
-                        val m = match(ParsedName(f.title, f.year, null, null, f.quality))
-                        synchronized(this@TgMovies) {
-                            checked++
-                            if (m != null) updated[f.key] = FilmLibrary.withMatch(f, m.tmdbId, m.title, m.year, m.poster)
-                            // Posters appear in batches, not one at a time.
-                            if (checked % 8 == 0 || checked == todo.size) {
-                                library.value = Library(FilmLibrary.mergeSame(updated.values.toList()), shows, ready = true, checked = checked, toCheck = todo.size)
+        val gen = generation
+        // Publishes only for the account the build started for.
+        fun publish(lib: Library) {
+            synchronized(batchLock) { if (gen == generation) library.value = lib }
+        }
+        mutex.withLock<Unit> {
+            try {
+                val hidden = Prefs.hiddenChats.value.mapNotNull { it.toLongOrNull() }.toSet()
+                val (films, shows) = FilmLibrary.build(com.cvlvky.cloudroll.gallery.GalleryDb.longVideos(hidden))
+                // What TMDB said before comes from the phone at once.
+                val known = films.map { f -> Db.match(f.key)?.takeIf { it.tmdbId != 0 }?.let { m -> FilmLibrary.withMatch(f, m.tmdbId, m.title, m.year, m.poster) } ?: f }
+                publish(Library(FilmLibrary.mergeSame(known), shows, ready = true))
+                if (!Prefs.findMovies.value || !Tmdb.hasKey() || System.currentTimeMillis() < tmdbPausedUntil) return@withLock
+                val todo = known.filter { it.tmdbId == 0 && stale(it.key) }
+                if (todo.isEmpty()) return@withLock
+                publish(library.value.copy(toCheck = todo.size))
+                var checked = 0
+                val updated = known.associateBy { it.key }.toMutableMap()
+                val unreachable = java.util.concurrent.atomic.AtomicBoolean(false)
+                coroutineScope {
+                    todo.map { f ->
+                        async {
+                            // TMDB can't be reached (offline, a wrong key, too many requests): the rest wait for a later build.
+                            val m = if (unreachable.get()) {
+                                null
+                            } else {
+                                try {
+                                    lookUp(ParsedName(f.title, f.year, null, null, f.quality))
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    if (!unreachable.getAndSet(true)) tmdbPausedUntil = System.currentTimeMillis() + 10 * 60_000L
+                                    null
+                                }
+                            }
+                            ensureActive()
+                            synchronized(batchLock) {
+                                checked++
+                                if (m != null) updated[f.key] = FilmLibrary.withMatch(f, m.tmdbId, m.title, m.year, m.poster)
+                                // Posters appear in batches, not one at a time.
+                                if ((checked % 8 == 0 || checked == todo.size) && gen == generation) {
+                                    library.value = Library(FilmLibrary.mergeSame(updated.values.toList()), shows, ready = true, checked = checked, toCheck = todo.size)
+                                }
                             }
                         }
-                    }
-                }.awaitAll()
+                    }.awaitAll()
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("TgMovies", "Library failed", e)
+            } finally {
+                // Stopped part way: don't leave "Finding posters" on screen.
+                synchronized(batchLock) {
+                    if (gen == generation) library.update { if (it.checked < it.toCheck) it.copy(checked = it.toCheck) else it }
+                }
             }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            android.util.Log.w("TgMovies", "Library failed", e)
-        } finally {
-            // Stopped part way: don't leave "Finding posters" on screen.
-            library.update { if (it.checked < it.toCheck) it.copy(checked = it.toCheck) else it }
-            mutex.unlock()
         }
     }
 

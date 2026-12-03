@@ -81,6 +81,8 @@ object VideoSongWords {
     private val link = Regex("(?:https?://|www\\.|t\\.me/)\\S+", RegexOption.IGNORE_CASE)
     private val mention = Regex("(?<![\\p{L}\\p{N}_])[@#][\\p{L}\\p{N}_]{2,}")
     private val ext = Regex("\\.(mp4|mkv|webm|mov|avi|m4v|3gp|ts)$", RegexOption.IGNORE_CASE)
+    private val spaces = Regex("\\s+")
+    private val dots = Regex("[._]+")
 
     /**
      * A song's name for a video: the caption's first line without links, @names and #tags, else the
@@ -88,10 +90,10 @@ object VideoSongWords {
      */
     fun title(caption: String, fileName: String): String {
         val line = caption.lineSequence()
-            .map { it.replace(link, " ").replace(mention, " ").replace(Regex("\\s+"), " ").trim(' ', '-', '|', '•', ':') }
+            .map { it.replace(link, " ").replace(mention, " ").replace(spaces, " ").trim(' ', '-', '|', '•', ':') }
             .firstOrNull { it.count(Char::isLetterOrDigit) >= 2 }
         if (line != null) return line.take(90)
-        val name = fileName.replace(ext, "").replace(Regex("[._]+"), " ").replace(Regex("\\s+"), " ").trim()
+        val name = fileName.replace(ext, "").replace(dots, " ").replace(spaces, " ").trim()
         if (name.count(Char::isLetterOrDigit) >= 2) return name.take(90)
         return "Video"
     }
@@ -121,6 +123,11 @@ fun VideoSongsScreen() {
     var queryInput by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     val bar = TopAppBarDefaults.enterAlwaysScrollBehavior()
+    val feed = if (chosen.isEmpty()) {
+        null
+    } else {
+        remember(chosen, query) { ChatFeeds.of(chosen, listOf(MediaFilter.VIDEOS, MediaFilter.FILES), query, VideoSongWords::isVideoSong) }
+    }
 
     Column(Modifier.fillMaxSize().nestedScroll(bar.nestedScrollConnection)) {
         TopAppBar(
@@ -147,18 +154,21 @@ fun VideoSongsScreen() {
                         query = ""
                     }) { Icon(Icons.Filled.Close, "Close search") }
                 } else {
-                    if (chosen.isNotEmpty()) IconButton(onClick = { searching = true }) { Icon(Icons.Filled.Search, "Search") }
+                    if (feed != null) {
+                        IconButton(onClick = { searching = true }) { Icon(Icons.Filled.Search, "Search") }
+                        // New videos posted since the list was read.
+                        IconButton(onClick = { feed.refresh() }) { Icon(Icons.Filled.Refresh, "Refresh") }
+                    }
                     SettingsAction()
                 }
             },
         )
-        if (chosen.isEmpty()) {
+        if (feed == null) {
             VideoSongsPick { choosing = true }
         } else {
             Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ChatsChip(chosenLabel(chosen, "Choose chats"), selected = true) { choosing = true }
             }
-            val feed = remember(chosen, query) { ChatFeeds.of(chosen, listOf(MediaFilter.VIDEOS, MediaFilter.FILES), query, VideoSongWords::isVideoSong) }
             VideoSongList(feed, query.isNotBlank())
         }
     }

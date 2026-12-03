@@ -30,6 +30,9 @@ object ActiveVideo {
         if (this.player === player) this.player = null
     }
 
+    /** True while the video on screen is playing. */
+    fun isPlaying(): Boolean = player?.isPlaying == true
+
     private fun aspect(): Rational {
         // Android allows 1:2.39 to 2.39:1 for the small window.
         val r = width.toFloat() / height

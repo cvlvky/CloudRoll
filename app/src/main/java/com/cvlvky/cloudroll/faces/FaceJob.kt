@@ -47,6 +47,11 @@ class FaceJob : JobService() {
 object FaceScheduler {
     const val ID = 4201
 
+    /** Signed out: no looking until someone signs in again. */
+    fun cancel(ctx: Context) {
+        runCatching { ctx.getSystemService(JobScheduler::class.java)?.cancel(ID) }
+    }
+
     /** Turns the charging job on or off to match People's settings. */
     @Suppress("DEPRECATION")
     fun update(ctx: Context) {

@@ -89,6 +89,23 @@ class FilmLibraryTest {
     }
 
     @Test
+    fun eachEpisodeOnceInItsBestCopy() {
+        val show = FilmLibrary.build(
+            listOf(
+                FilmRow(-1, 1, 100, 350 * mb, 2_700, "river town s01e01 720p.mkv"),
+                FilmRow(-2, 2, 200, 900 * mb, 2_700, "river.town.s01e01.1080p.mkv"),
+                FilmRow(-1, 3, 300, 360 * mb, 2_700, "river town s01e02 720p.mkv"),
+                // No episode number: each file stays.
+                FilmRow(-1, 4, 400, 370 * mb, 2_700, "river town season 2 720p.mkv"),
+                FilmRow(-1, 5, 500, 380 * mb, 2_700, "river town season 2 part b 720p.mkv"),
+            ),
+        ).second.single()
+        assertEquals(listOf(5L, 4L, 3L, 2L), show.episodes.map { it.msgId })
+        assertEquals(500, show.latest)
+        assertEquals(2, show.seasons)
+    }
+
+    @Test
     fun titlesGetCapitals() {
         assertEquals("The Dark Knight", FilmLibrary.titleCase("the dark knight"))
         assertEquals("Rocky II", FilmLibrary.titleCase("rocky ii"))

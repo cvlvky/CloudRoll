@@ -287,6 +287,8 @@ object IndexSync {
         scope.launch {
             if (GalleryDb.remove(chatId, messageIds) > 0) bump()
         }
+        // Faces found in them go too.
+        com.cvlvky.cloudroll.faces.FaceScan.messagesDeleted(chatId, messageIds)
     }
 
     // ---- The pass ----

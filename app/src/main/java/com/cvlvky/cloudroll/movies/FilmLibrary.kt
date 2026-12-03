@@ -34,6 +34,9 @@ data class Film(
 ) {
     val best: FilmCopy get() = copies.first()
     val quality: String? get() = copies.firstNotNullOfOrNull { it.quality }
+
+    /** What a search looks in: the title shown and the name in the file, cleaned once per film. */
+    val searchText: String by lazy { TitleParser.norm(title) + " " + key.substringBefore('|') }
 }
 
 /** A series found in your chats: its episodes, newest first. */
@@ -102,23 +105,30 @@ object FilmLibrary {
                 for ((year, members) in groups) {
                     val copies = members.map { copyOf(it.row, it.p) }
                         .distinctBy { it.key }
-                        .sortedWith(compareByDescending<FilmCopy> { TitleParser.qualityRank(it.quality) }.thenByDescending { it.size })
+                        .sortedWith(bestFirst)
                     val title = titleCase(members.first().p.title)
                     films += Film("$norm|${year ?: 0}", title, year, copies, members.maxOf { it.row.date })
                 }
             }
 
-        // Series: every episode of a title, newest first.
+        // Series: each episode once (its best copy), newest first.
         val shows = parsed.filter { it.p.isEpisode && episodeLength(it.row.duration, it.row.size) }
             .groupBy { TitleParser.norm(it.p.title) }
             .filterKeys { it.isNotBlank() }
             .map { (norm, list) ->
-                val eps = list.map { copyOf(it.row, it.p) }.distinctBy { it.key }.sortedByDescending { it.date }
-                Show(norm, titleCase(list.first().p.title), eps, eps.maxOf { it.date })
+                val eps = list.map { copyOf(it.row, it.p) }
+                    .distinctBy { it.key }
+                    .groupBy { c -> if (c.episode != null) "${c.season ?: 0}:${c.episode}" else c.key }
+                    .values.map { same -> same.sortedWith(bestFirst).first() }
+                    .sortedByDescending { it.date }
+                Show(norm, titleCase(list.first().p.title), eps, list.maxOf { it.row.date })
             }
             .sortedByDescending { it.latest }
         return films.sortedByDescending { it.latest } to shows
     }
+
+    /** Best quality first, then the biggest file. */
+    private val bestFirst = compareByDescending<FilmCopy> { TitleParser.qualityRank(it.quality) }.thenByDescending { it.size }
 
     private fun copyOf(r: FilmRow, p: ParsedName) = FilmCopy(r.chatId, r.msgId, r.date, r.size, r.duration, p.quality, p.season, p.episode)
 
@@ -136,7 +146,7 @@ object FilmLibrary {
     fun search(films: List<Film>, query: String): List<Film> {
         val words = TitleParser.norm(query).split(' ').filter { it.isNotBlank() }
         if (words.isEmpty()) return films
-        return films.filter { f -> val t = TitleParser.norm(f.title); words.all { t.contains(it) } }
+        return films.filter { f -> words.all { f.searchText.contains(it) } }
     }
 
     /** Several films with the same TMDB id (two spellings of one name) become one. */
@@ -153,8 +163,7 @@ object FilmLibrary {
                 f
             } else {
                 prev.copy(
-                    copies = (prev.copies + f.copies).distinctBy { it.key }
-                        .sortedWith(compareByDescending<FilmCopy> { TitleParser.qualityRank(it.quality) }.thenByDescending { it.size }),
+                    copies = (prev.copies + f.copies).distinctBy { it.key }.sortedWith(bestFirst),
                     latest = maxOf(prev.latest, f.latest),
                 )
             }

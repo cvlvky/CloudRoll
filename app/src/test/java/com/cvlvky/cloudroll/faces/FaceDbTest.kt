@@ -125,4 +125,51 @@ class FaceDbTest {
         assertEquals(0, FaceDb.faceCount())
         assertTrue(FaceDb.sums().isEmpty())
     }
+
+    @Test
+    fun hiddenChatsAreLeftOut() {
+        // a is in photos 1 and 2 of chat -1001 and photo 5 of chat -1003.
+        assertEquals(listOf(5L), FaceDb.photosOf(a, exclude = listOf(-1001L)).map { it.second })
+        // Without chat -1001, b is in one photo only: not listed until two.
+        assertEquals(listOf(a), FaceDb.people(exclude = listOf(-1002L)).map { it.id })
+        assertEquals(listOf(b), FaceDb.people(minPhotos = 1, exclude = listOf(-1001L, -1003L)).map { it.id })
+        assertNull(FaceDb.person(a, exclude = listOf(-1001L, -1003L)))
+    }
+
+    @Test
+    fun deletedMessagesTakeTheirFacesAlong() {
+        val inPhoto1 = FaceDb.facesOf(a).first { it.msgId == 1L }
+        val inPhoto5 = FaceDb.facesOf(a).first { it.msgId == 5L }
+        FaceDb.markCrop(inPhoto1.id)
+        FaceDb.markCrop(inPhoto5.id)
+        FaceDb.setCover(a, inPhoto1.id, inPhoto1.quality)
+        assertTrue(FaceDb.hasFaces(-1001, longArrayOf(1, 77)))
+        assertTrue(!FaceDb.hasFaces(-1002, longArrayOf(4)))
+
+        val removed = FaceDb.removeMessages(-1001, longArrayOf(1, 77))
+        assertEquals(2, removed.size)
+        assertEquals(listOf(5L, 2L), FaceDb.photosOf(a).map { it.second })
+        assertEquals(listOf(3L), FaceDb.photosOf(b).map { it.second })
+        // a's picture was in photo 1: the best one left takes over.
+        assertEquals(inPhoto5.id, FaceDb.person(a)?.cover)
+        val sums = FaceDb.sums().associateBy { it.id }
+        assertEquals(2, sums.getValue(a).count)
+        assertEquals(1, sums.getValue(b).count)
+        // Photo 1 can be looked at again if it ever comes back; photo 4 had no faces.
+        assertEquals(setOf(-1002L to 4L), FaceDb.scannedOf(listOf(-1001L to 1L, -1002L to 4L)))
+        FaceDb.forgetScanned(-1002, longArrayOf(4))
+        assertTrue(FaceDb.scannedOf(listOf(-1002L to 4L)).isEmpty())
+        assertTrue(FaceDb.removeMessages(-1009, longArrayOf()).isEmpty())
+    }
+
+    @Test
+    fun joiningSomeoneAlreadyGoneChangesNothing() {
+        FaceDb.merge(into = b, from = a)
+        // a was joined into b a moment ago (by the scan); joining into a now must not lose b.
+        FaceDb.merge(into = a, from = b)
+        assertEquals(listOf(b), FaceDb.people(minPhotos = 1).map { it.id })
+        assertEquals(4, FaceDb.people(minPhotos = 1).single().photos)
+        FaceDb.setHidden(b, true)
+        assertTrue(FaceDb.sums().single().hidden)
+    }
 }
