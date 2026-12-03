@@ -429,3 +429,21 @@ object GalleryWords {
         return (fraction.coerceIn(0f, 1f) * (entries - 1)).toInt()
     }
 }
+
+/** What to do with the index when someone signs in. */
+enum class OwnerAction { KEEP, CLAIM, CLEAR }
+
+object IndexOwner {
+    /**
+     * [owner] is the account the index was built for (0 when unknown), [me] who signed in, [rows] how
+     * many rows it holds. Another account's index, or rows nobody claimed, are emptied first.
+     */
+    fun action(owner: Long, me: Long, rows: Int): OwnerAction = when {
+        owner == me -> OwnerAction.KEEP
+        owner == 0L && rows == 0 -> OwnerAction.CLAIM
+        else -> OwnerAction.CLEAR
+    }
+
+    /** The index may be shown and extended only for the account it belongs to. */
+    fun mayUse(owner: Long, me: Long?): Boolean = me != null && owner != 0L && owner == me
+}

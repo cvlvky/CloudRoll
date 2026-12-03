@@ -130,9 +130,12 @@ object TileCache {
                     // Messages Telegram no longer has (deleted while the app was closed) leave the index.
                     if (Tg.online.value) {
                         val gone = chunk.filter { it !in seen }
-                        if (gone.isNotEmpty() && gone.size < chunk.size && GalleryDb.remove(chatId, gone.toLongArray()) > 0) {
-                            IndexSync.bump()
+                        val removed = if (gone.isNotEmpty() && gone.size < chunk.size) {
+                            runCatching { GalleryDb.remove(chatId, gone.toLongArray()) }.getOrDefault(0)
+                        } else {
+                            0
                         }
+                        if (removed > 0) IndexSync.bump()
                     }
                     got
                 }

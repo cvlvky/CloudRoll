@@ -230,6 +230,18 @@ class GalleryLogicTest {
     }
 
     @Test
+    fun theIndexBelongsToOneAccount() {
+        assertEquals(OwnerAction.KEEP, IndexOwner.action(owner = 11, me = 11, rows = 500))
+        assertEquals(OwnerAction.CLAIM, IndexOwner.action(owner = 0, me = 11, rows = 0))
+        assertEquals(OwnerAction.CLEAR, IndexOwner.action(owner = 0, me = 11, rows = 3))
+        assertEquals(OwnerAction.CLEAR, IndexOwner.action(owner = 22, me = 11, rows = 0))
+        assertTrue(IndexOwner.mayUse(owner = 11, me = 11))
+        assertFalse(IndexOwner.mayUse(owner = 22, me = 11))
+        assertFalse(IndexOwner.mayUse(owner = 0, me = 11))
+        assertFalse(IndexOwner.mayUse(owner = 11, me = null))
+    }
+
+    @Test
     fun fastScrollerTargets() {
         assertEquals(0, GalleryWords.scrollTarget(0f, 100))
         assertEquals(99, GalleryWords.scrollTarget(1f, 100))

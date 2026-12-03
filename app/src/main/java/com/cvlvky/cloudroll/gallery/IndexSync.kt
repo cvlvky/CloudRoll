@@ -105,30 +105,45 @@ object IndexSync {
     }
 
     /**
-     * Signed in as [userId]: empties an index built for another account, then starts the pass.
-     * Called by TDLib's Ready state, before anything is shown.
+     * Signed in as [userId]: an index built for another account (or claimed by nobody) is emptied
+     * before this returns, and only then is anything shown. Called by TDLib's Ready state.
      */
-    fun onSignedIn(userId: Long) {
+    suspend fun signedIn(userId: Long) {
         if (!::appContext.isInitialized || userId == 0L) return
-        scope.launch {
+        withContext(Dispatchers.IO) {
             lifecycle.withLock {
                 val owner = Prefs.indexOwner.value
-                if (owner != 0L && owner != userId) {
-                    stopJob()
-                    clearAll()
+                val rows = if (owner == userId) 0 else runCatching { GalleryDb.total() }.getOrDefault(1)
+                when (IndexOwner.action(owner, userId, rows)) {
+                    OwnerAction.KEEP -> Unit
+                    OwnerAction.CLAIM -> Prefs.indexOwner.value = userId
+                    OwnerAction.CLEAR -> {
+                        stopJob()
+                        try {
+                            clearAll()
+                            Prefs.indexOwner.value = userId
+                        } catch (e: Exception) {
+                            // Not emptied: leave it unclaimed, so nothing shows or extends the other account's rows.
+                            Log.w(TAG, "Could not empty the index", e)
+                            Prefs.indexOwner.value = 0L
+                            return@withLock
+                        }
+                    }
                 }
-                Prefs.indexOwner.value = userId
                 launchJob()
             }
         }
     }
+
+    /** True when the index belongs to the account signed in now. */
+    fun usable(): Boolean = IndexOwner.mayUse(Prefs.indexOwner.value, Tg.me.value?.id)
 
     /** Starts (or resumes) the background pass for the signed-in account. Safe to call any number of times. */
     fun start() {
         if (!::appContext.isInitialized) return
         scope.launch {
             lifecycle.withLock {
-                if (Prefs.indexOwner.value != 0L) launchJob()
+                if (usable()) launchJob()
             }
         }
     }
@@ -167,8 +182,8 @@ object IndexSync {
         scope.launch {
             lifecycle.withLock {
                 stopJob()
-                if (GalleryDb.ready) clearAll()
                 Prefs.indexOwner.value = 0L
+                if (GalleryDb.ready) clearAll()
             }
         }
     }
@@ -179,7 +194,16 @@ object IndexSync {
 
     private fun launchJob() {
         if (job?.isActive == true) return
-        job = scope.launch { run() }
+        job = scope.launch {
+            try {
+                run()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Index pass stopped", e)
+                _status.value = _status.value.copy(running = false, paused = "Paused after an error. It tries again when you reopen the gallery.")
+            }
+        }
     }
 
     private suspend fun stopJob() {
@@ -223,8 +247,9 @@ object IndexSync {
         refreshStatus(running = true)
         val now = System.currentTimeMillis()
         if (now - lastHeadSync > HEAD_EVERY_MS) {
-            for (s in STREAMS) headSync(s)
-            lastHeadSync = now
+            var ok = true
+            for (s in STREAMS) if (!headSync(s)) ok = false
+            if (ok) lastHeadSync = now
         }
         while (currentCoroutineContext().isActive) {
             val pending = STREAMS.filter { !GalleryDb.stream(it).done }
@@ -266,14 +291,14 @@ object IndexSync {
         true
     }
 
-    /** Fetches what arrived since the last pass, newest first, down to the newest date already indexed. */
-    private suspend fun headSync(s: Int) {
+    /** Fetches what arrived since the last pass, newest first, down to the newest date already indexed. False when it gave up. */
+    private suspend fun headSync(s: Int): Boolean {
         val st = GalleryDb.stream(s)
-        if (st.head == 0) return
+        if (st.head == 0) return true
         var offset = ""
         var newest = st.head
         while (currentCoroutineContext().isActive) {
-            val r = search(s, minDate = st.head, maxDate = 0, offset = offset) ?: return
+            val r = search(s, minDate = st.head, maxDate = 0, offset = offset) ?: return false
             if (GalleryDb.put(r.messages.mapNotNull(::rowOf)) > 0) bump()
             r.messages.maxOfOrNull { it.date }?.let { newest = maxOf(newest, it) }
             if (r.nextOffset.isEmpty() || r.nextOffset == offset) break
@@ -281,6 +306,7 @@ object IndexSync {
             delay(150)
         }
         GalleryDb.saveStream(s, GalleryDb.stream(s).copy(head = newest))
+        return true
     }
 
     /** One page further back in time. */

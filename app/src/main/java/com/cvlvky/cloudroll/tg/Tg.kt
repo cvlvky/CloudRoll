@@ -262,6 +262,10 @@ object Tg {
                 "Telegram asks this account to buy Premium before it can sign in on a new app. Sign in once from the official Telegram app, then try again.",
             )
             is AuthorizationStateReady -> {
+                // Who signed in comes first: the gallery index must belong to this account before
+                // anything can show it (another account's index is emptied here).
+                _me.value = c.getMe().orNull()
+                _me.value?.id?.let { IndexSync.signedIn(it) }
                 _auth.value = Auth.Ready
                 onReady(c)
             }
@@ -305,12 +309,10 @@ object Tg {
     }
 
     private suspend fun onReady(c: TdlClient) {
-        _me.value = c.getMe().orNull()
+        if (_me.value == null) _me.value = c.getMe().orNull()
         tellNetworkType()
         c.loadChats(chatList = ChatListMain(), limit = 100)
         scope.launch { trimCache() }
-        // The gallery index belongs to this account; one built for another account is emptied first.
-        _me.value?.id?.let { IndexSync.onSignedIn(it) }
     }
 
     // ---- Sign in ----

@@ -130,6 +130,27 @@ class GalleryDbTest {
     }
 
     @Test
+    fun anOlderIndexFileIsRebuilt() {
+        // A first test build kept its streams table without the "scanned" column (version 1).
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        GalleryDb.close()
+        val file = ctx.getDatabasePath("gallery.db")
+        ctx.deleteDatabase("gallery.db")
+        file.parentFile?.mkdirs()
+        android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null).use { old ->
+            old.execSQL("CREATE TABLE media (chat_id INTEGER NOT NULL, msg_id INTEGER NOT NULL, date INTEGER NOT NULL, type INTEGER NOT NULL, PRIMARY KEY (chat_id, msg_id))")
+            old.execSQL("CREATE TABLE streams (id INTEGER PRIMARY KEY, head INTEGER, tail INTEGER, done INTEGER)")
+            old.execSQL("CREATE TABLE chats (chat_id INTEGER NOT NULL, stream INTEGER NOT NULL, from_id INTEGER, done INTEGER, PRIMARY KEY (chat_id, stream))")
+            old.execSQL("INSERT INTO media VALUES (1, 1, 100, 0)")
+            old.version = 1
+        }
+        GalleryDb.reopen(ctx)
+        assertEquals(0, GalleryDb.total())
+        GalleryDb.saveStream(IndexSync.MEDIA, StreamState(head = 9, tail = 3, done = false, scanned = 42))
+        assertEquals(42, GalleryDb.stream(IndexSync.MEDIA).scanned)
+    }
+
+    @Test
     fun syncStateIsRemembered() {
         assertFalse(GalleryDb.stream(IndexSync.MEDIA).done)
         GalleryDb.saveStream(IndexSync.MEDIA, StreamState(head = 200, tail = 100, done = true))

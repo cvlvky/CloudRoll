@@ -38,27 +38,46 @@ object GalleryDb {
     }
 
     private fun open(context: Context) {
-        helper = object : SQLiteOpenHelper(context.applicationContext, "gallery.db", null, 1) {
+        helper = object : SQLiteOpenHelper(context.applicationContext, "gallery.db", null, VERSION) {
             override fun onConfigure(db: SQLiteDatabase) {
                 // Lets the gallery read while the index is being written.
                 runCatching { db.enableWriteAheadLogging() }
             }
 
-            override fun onCreate(db: SQLiteDatabase) {
-                db.execSQL(
-                    "CREATE TABLE media (chat_id INTEGER NOT NULL, msg_id INTEGER NOT NULL, date INTEGER NOT NULL, " +
-                        "type INTEGER NOT NULL, size INTEGER NOT NULL DEFAULT 0, width INTEGER NOT NULL DEFAULT 0, " +
-                        "height INTEGER NOT NULL DEFAULT 0, duration INTEGER NOT NULL DEFAULT 0, format TEXT NOT NULL DEFAULT '', " +
-                        "text TEXT NOT NULL DEFAULT '', PRIMARY KEY (chat_id, msg_id)) WITHOUT ROWID",
-                )
-                db.execSQL("CREATE INDEX media_type_date ON media (type, date)")
-                db.execSQL("CREATE INDEX media_chat_date ON media (chat_id, date)")
-                db.execSQL("CREATE TABLE streams (id INTEGER PRIMARY KEY, head INTEGER, tail INTEGER, done INTEGER, scanned INTEGER NOT NULL DEFAULT 0)")
-                db.execSQL("CREATE TABLE chats (chat_id INTEGER NOT NULL, stream INTEGER NOT NULL, from_id INTEGER, done INTEGER, PRIMARY KEY (chat_id, stream))")
-            }
+            override fun onCreate(db: SQLiteDatabase) = create(db)
 
-            override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+            // The index is only a copy of what Telegram has: any other version is dropped and rebuilt.
+            override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = recreate(db)
+
+            override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = recreate(db)
         }
+    }
+
+    private const val VERSION = 2
+
+    private fun recreate(db: SQLiteDatabase) {
+        db.execSQL("DROP TABLE IF EXISTS media")
+        db.execSQL("DROP TABLE IF EXISTS streams")
+        db.execSQL("DROP TABLE IF EXISTS chats")
+        create(db)
+    }
+
+    private fun create(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE media (chat_id INTEGER NOT NULL, msg_id INTEGER NOT NULL, date INTEGER NOT NULL, " +
+                "type INTEGER NOT NULL, size INTEGER NOT NULL DEFAULT 0, width INTEGER NOT NULL DEFAULT 0, " +
+                "height INTEGER NOT NULL DEFAULT 0, duration INTEGER NOT NULL DEFAULT 0, format TEXT NOT NULL DEFAULT '', " +
+                "text TEXT NOT NULL DEFAULT '', PRIMARY KEY (chat_id, msg_id)) WITHOUT ROWID",
+        )
+        db.execSQL("CREATE INDEX media_type_date ON media (type, date)")
+        db.execSQL("CREATE INDEX media_chat_date ON media (chat_id, date)")
+        db.execSQL("CREATE TABLE streams (id INTEGER PRIMARY KEY, head INTEGER, tail INTEGER, done INTEGER, scanned INTEGER NOT NULL DEFAULT 0)")
+        db.execSQL("CREATE TABLE chats (chat_id INTEGER NOT NULL, stream INTEGER NOT NULL, from_id INTEGER, done INTEGER, PRIMARY KEY (chat_id, stream))")
+    }
+
+    /** Tests only: closes the database file. */
+    fun close() {
+        if (::helper.isInitialized) runCatching { helper.close() }
     }
 
     val ready: Boolean get() = ::helper.isInitialized
@@ -72,12 +91,12 @@ object GalleryDb {
         if (rows.isEmpty()) return 0
         var added = 0
         val d = db
-        d.beginTransaction()
         val stmt = d.compileStatement(
             "INSERT OR REPLACE INTO media (chat_id, msg_id, date, type, size, width, height, duration, format, text) " +
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         val exists = d.compileStatement("SELECT COUNT(*) FROM media WHERE chat_id = ? AND msg_id = ?")
+        d.beginTransaction()
         try {
             for (r in rows) {
                 exists.bindLong(1, r.chatId)

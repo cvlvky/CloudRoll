@@ -209,10 +209,13 @@ fun IndexGallery(
     val version = debouncedVersion()
     var content by remember(query, group) { mutableStateOf(RowCache.get(query)?.takeIf { it.group == group }) }
     LaunchedEffect(query, group, version) {
-        // A database error (storage full) keeps what is shown instead of closing the app.
-        if (content == null) content = withContext(Dispatchers.IO) { runCatching { gridOf(GalleryDb.load(query, 240), group, false) }.getOrNull() }
-        val full = withContext(Dispatchers.IO) { runCatching { gridOf(GalleryDb.load(query), group, true) }.getOrNull() } ?: return@LaunchedEffect
-        RowCache.put(query, full)
+        // Only the signed-in account's index is shown. A database error (storage full) keeps what is
+        // shown instead of closing the app. A load that straddles a clear of the index is not cached.
+        val epoch = IndexSync.epoch
+        fun load(limit: Int) = if (IndexSync.usable()) GalleryDb.load(query, limit) else RowSet.EMPTY
+        if (content == null) content = withContext(Dispatchers.IO) { runCatching { gridOf(load(240), group, false) }.getOrNull() }
+        val full = withContext(Dispatchers.IO) { runCatching { gridOf(load(0), group, true) }.getOrNull() } ?: return@LaunchedEffect
+        if (IndexSync.epoch == epoch) RowCache.put(query, full)
         content = full
     }
     val c = content
@@ -360,7 +363,9 @@ fun IndexSelectionBar(rows: RowSet, selection: SnapshotStateList<String>) {
 fun rememberAlbums(hidden: Set<Long>): List<AlbumRow> {
     val version = debouncedVersion()
     val albums by produceState(emptyList<AlbumRow>(), version, hidden) {
-        value = withContext(Dispatchers.IO) { runCatching { GalleryDb.albums(hidden) }.getOrDefault(value) }
+        value = withContext(Dispatchers.IO) {
+            if (!IndexSync.usable()) emptyList() else runCatching { GalleryDb.albums(hidden) }.getOrDefault(value)
+        }
     }
     return albums
 }
@@ -491,7 +496,11 @@ fun GalleryScreen() {
                     } else {
                         withContext(Dispatchers.IO) {
                             val before = today.minusDays(300).atStartOfDay(ZoneId.systemDefault()).toEpochSecond().toInt()
-                            runCatching { GalleryDb.onThisDay(today.format(DateTimeFormatter.ofPattern("MM-dd")), before, hidden) }.getOrDefault(RowSet.EMPTY)
+                            if (!IndexSync.usable()) {
+                                RowSet.EMPTY
+                            } else {
+                                runCatching { GalleryDb.onThisDay(today.format(DateTimeFormatter.ofPattern("MM-dd")), before, hidden) }.getOrDefault(RowSet.EMPTY)
+                            }
                         }
                     }
                 }
@@ -646,7 +655,11 @@ fun AlbumScreen(chatId: Long) {
     LaunchedEffect(chatId) {
         finding = true
         try {
-            IndexSync.completeChat(chatId)
+            if (IndexSync.usable()) IndexSync.completeChat(chatId)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Storage full or a database error: the album shows what is already indexed.
         } finally {
             finding = false
         }
