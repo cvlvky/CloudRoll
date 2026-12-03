@@ -1,0 +1,260 @@
+package com.cvlvky.cloudroll.gallery
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+
+/**
+ * Where a background pass over one kind of Telegram search has got to: the newest and oldest dates
+ * reached, whether it reached the end, and how many messages it has looked at (for the data caps).
+ */
+data class StreamState(val head: Int, val tail: Int, val done: Boolean, val scanned: Int = 0)
+
+/** A chat that has photos or videos, for the Albums tab and the chat chooser. */
+data class AlbumRow(val chatId: Long, val photos: Int, val videos: Int, val lastDate: Int, val coverChat: Long, val coverMsg: Long) {
+    val total get() = photos + videos
+}
+
+data class IndexCounts(val photos: Int, val videos: Int, val oldest: Int)
+
+/**
+ * The media index: one small row per photo and video in your chats, so the gallery opens at once,
+ * sorts and filters on the phone, and only asks Telegram for what is new.
+ * It lives in its own database file and can be rebuilt any time; nothing in it is needed elsewhere.
+ */
+object GalleryDb {
+    private lateinit var helper: SQLiteOpenHelper
+
+    fun init(context: Context) {
+        if (::helper.isInitialized) return
+        open(context)
+    }
+
+    /** Tests only: opens the database again in a fresh app sandbox. */
+    fun reopen(context: Context) {
+        if (::helper.isInitialized) runCatching { helper.close() }
+        open(context)
+    }
+
+    private fun open(context: Context) {
+        helper = object : SQLiteOpenHelper(context.applicationContext, "gallery.db", null, VERSION) {
+            override fun onConfigure(db: SQLiteDatabase) {
+                // Lets the gallery read while the index is being written.
+                runCatching { db.enableWriteAheadLogging() }
+            }
+
+            override fun onCreate(db: SQLiteDatabase) = create(db)
+
+            // The index is only a copy of what Telegram has: any other version is dropped and rebuilt.
+            override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = recreate(db)
+
+            override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = recreate(db)
+        }
+    }
+
+    private const val VERSION = 2
+
+    private fun recreate(db: SQLiteDatabase) {
+        db.execSQL("DROP TABLE IF EXISTS media")
+        db.execSQL("DROP TABLE IF EXISTS streams")
+        db.execSQL("DROP TABLE IF EXISTS chats")
+        create(db)
+    }
+
+    private fun create(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE media (chat_id INTEGER NOT NULL, msg_id INTEGER NOT NULL, date INTEGER NOT NULL, " +
+                "type INTEGER NOT NULL, size INTEGER NOT NULL DEFAULT 0, width INTEGER NOT NULL DEFAULT 0, " +
+                "height INTEGER NOT NULL DEFAULT 0, duration INTEGER NOT NULL DEFAULT 0, format TEXT NOT NULL DEFAULT '', " +
+                "text TEXT NOT NULL DEFAULT '', PRIMARY KEY (chat_id, msg_id)) WITHOUT ROWID",
+        )
+        db.execSQL("CREATE INDEX media_type_date ON media (type, date)")
+        db.execSQL("CREATE INDEX media_chat_date ON media (chat_id, date)")
+        db.execSQL("CREATE TABLE streams (id INTEGER PRIMARY KEY, head INTEGER, tail INTEGER, done INTEGER, scanned INTEGER NOT NULL DEFAULT 0)")
+        db.execSQL("CREATE TABLE chats (chat_id INTEGER NOT NULL, stream INTEGER NOT NULL, from_id INTEGER, done INTEGER, PRIMARY KEY (chat_id, stream))")
+    }
+
+    /** Tests only: closes the database file. */
+    fun close() {
+        if (::helper.isInitialized) runCatching { helper.close() }
+    }
+
+    val ready: Boolean get() = ::helper.isInitialized
+
+    private val db: SQLiteDatabase get() = helper.writableDatabase
+
+    // ---- Writing ----
+
+    /** Adds or refreshes rows. Returns how many were new. */
+    fun put(rows: List<IndexRow>): Int {
+        if (rows.isEmpty()) return 0
+        var added = 0
+        val d = db
+        val stmt = d.compileStatement(
+            "INSERT OR REPLACE INTO media (chat_id, msg_id, date, type, size, width, height, duration, format, text) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        val exists = d.compileStatement("SELECT COUNT(*) FROM media WHERE chat_id = ? AND msg_id = ?")
+        d.beginTransaction()
+        try {
+            for (r in rows) {
+                exists.bindLong(1, r.chatId)
+                exists.bindLong(2, r.msgId)
+                if (exists.simpleQueryForLong() == 0L) added++
+                stmt.bindLong(1, r.chatId)
+                stmt.bindLong(2, r.msgId)
+                stmt.bindLong(3, r.date.toLong())
+                stmt.bindLong(4, r.type.toLong())
+                stmt.bindLong(5, r.size)
+                stmt.bindLong(6, r.width.toLong())
+                stmt.bindLong(7, r.height.toLong())
+                stmt.bindLong(8, r.duration.toLong())
+                stmt.bindString(9, r.format)
+                stmt.bindString(10, r.text)
+                stmt.executeInsert()
+            }
+            d.setTransactionSuccessful()
+        } finally {
+            stmt.close()
+            exists.close()
+            d.endTransaction()
+        }
+        return added
+    }
+
+    /** Removes these messages of a chat; returns how many rows were there. */
+    fun remove(chatId: Long, msgIds: LongArray): Int {
+        if (msgIds.isEmpty()) return 0
+        return db.delete("media", "chat_id = $chatId AND msg_id IN (${msgIds.joinToString(",")})", null)
+    }
+
+    fun removeChat(chatId: Long) {
+        db.execSQL("DELETE FROM media WHERE chat_id = $chatId")
+        db.execSQL("DELETE FROM chats WHERE chat_id = $chatId")
+    }
+
+    /** Empties the index. VACUUM rewrites the file, so nothing of the old rows stays in free pages. */
+    fun clear() {
+        db.execSQL("DELETE FROM media")
+        db.execSQL("DELETE FROM streams")
+        db.execSQL("DELETE FROM chats")
+        runCatching { db.execSQL("VACUUM") }
+    }
+
+    // ---- Reading ----
+
+    /** The rows of a view; [limit] > 0 reads only the first ones (for the first screen). */
+    fun load(q: GalleryQuery, limit: Int = 0): RowSet {
+        val sql = GallerySql.build(q)
+        val lim = if (limit > 0) " LIMIT $limit" else ""
+        db.rawQuery(
+            "SELECT chat_id, msg_id, date, type, size, duration, format FROM media WHERE ${sql.where} ORDER BY ${sql.orderBy}$lim",
+            sql.args,
+        ).use { c ->
+            val n = c.count
+            val chats = LongArray(n)
+            val msgs = LongArray(n)
+            val dates = IntArray(n)
+            val types = ByteArray(n)
+            val sizes = LongArray(n)
+            val durs = IntArray(n)
+            val formats = arrayOfNulls<String>(n)
+            val pool = HashMap<String, String>()
+            var i = 0
+            while (c.moveToNext() && i < n) {
+                chats[i] = c.getLong(0)
+                msgs[i] = c.getLong(1)
+                dates[i] = c.getInt(2)
+                types[i] = c.getInt(3).toByte()
+                sizes[i] = c.getLong(4)
+                durs[i] = c.getInt(5)
+                val f = c.getString(6) ?: ""
+                formats[i] = pool.getOrPut(f) { f }
+                i++
+            }
+            @Suppress("UNCHECKED_CAST")
+            val fs = (if (i == n) formats else formats.copyOf(i)) as Array<String>
+            return if (i == n) {
+                RowSet(chats, msgs, dates, types, sizes, durs, fs)
+            } else {
+                RowSet(chats.copyOf(i), msgs.copyOf(i), dates.copyOf(i), types.copyOf(i), sizes.copyOf(i), durs.copyOf(i), fs)
+            }
+        }
+    }
+
+    /** Chats with photos or videos, most recent first, with a cover for each. */
+    fun albums(hidden: Set<Long>, only: Set<Long>? = null): List<AlbumRow> {
+        val where = buildList {
+            if (hidden.isNotEmpty()) add("chat_id NOT IN (${hidden.joinToString(",")})")
+            if (only != null) add(if (only.isEmpty()) "0" else "chat_id IN (${only.joinToString(",")})")
+        }.joinToString(" AND ").let { if (it.isEmpty()) "" else "WHERE $it" }
+        val out = ArrayList<AlbumRow>()
+        // With a single MAX(), SQLite takes msg_id from the newest row: that item is the album cover.
+        db.rawQuery(
+            "SELECT chat_id, SUM(type IN (0, 2)), SUM(type IN (1, 3)), MAX(date), msg_id FROM media $where " +
+                "GROUP BY chat_id ORDER BY MAX(date) DESC",
+            null,
+        ).use { c ->
+            while (c.moveToNext()) out += AlbumRow(c.getLong(0), c.getInt(1), c.getInt(2), c.getInt(3), c.getLong(0), c.getLong(4))
+        }
+        return out
+    }
+
+    fun counts(hidden: Set<Long> = emptySet()): IndexCounts {
+        val where = if (hidden.isEmpty()) "" else "WHERE chat_id NOT IN (${hidden.joinToString(",")})"
+        db.rawQuery("SELECT SUM(type IN (0, 2)), SUM(type IN (1, 3)), MIN(date) FROM media $where", null).use { c ->
+            return if (c.moveToFirst()) IndexCounts(c.getInt(0), c.getInt(1), c.getInt(2)) else IndexCounts(0, 0, 0)
+        }
+    }
+
+    fun total(): Int = db.rawQuery("SELECT COUNT(*) FROM media", null).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+
+    /** Photos taken on today's date in earlier years. */
+    fun onThisDay(monthDay: String, before: Int, hidden: Set<Long>, limit: Int = 40): RowSet {
+        val hide = if (hidden.isEmpty()) "" else "AND chat_id NOT IN (${hidden.joinToString(",")})"
+        val q = "SELECT chat_id, msg_id, date, type, size, duration, format FROM media WHERE type IN (0, 2) AND date < ? " +
+            "AND strftime('%m-%d', date, 'unixepoch', 'localtime') = ? $hide ORDER BY date DESC LIMIT $limit"
+        db.rawQuery(q, arrayOf(before.toString(), monthDay)).use { c ->
+            val rows = ArrayList<IndexRow>()
+            while (c.moveToNext()) {
+                rows += IndexRow(c.getLong(0), c.getLong(1), c.getInt(2), c.getInt(3), c.getLong(4), duration = c.getInt(5), format = c.getString(6) ?: "")
+            }
+            return RowSet.of(rows)
+        }
+    }
+
+    // ---- Sync state ----
+
+    fun stream(id: Int): StreamState =
+        db.rawQuery("SELECT head, tail, done, scanned FROM streams WHERE id = ?", arrayOf(id.toString())).use { c ->
+            if (c.moveToFirst()) StreamState(c.getInt(0), c.getInt(1), c.getInt(2) != 0, c.getInt(3)) else StreamState(0, 0, false)
+        }
+
+    fun saveStream(id: Int, s: StreamState) {
+        val v = ContentValues().apply {
+            put("id", id)
+            put("head", s.head)
+            put("tail", s.tail)
+            put("done", if (s.done) 1 else 0)
+            put("scanned", s.scanned)
+        }
+        db.insertWithOnConflict("streams", null, v, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    /** For one chat: the oldest message reached so far (0 = start from the newest) and whether it is all in. */
+    fun chatState(chatId: Long, stream: Int): Pair<Long, Boolean> =
+        db.rawQuery("SELECT from_id, done FROM chats WHERE chat_id = ? AND stream = ?", arrayOf(chatId.toString(), stream.toString())).use { c ->
+            if (c.moveToFirst()) c.getLong(0) to (c.getInt(1) != 0) else 0L to false
+        }
+
+    fun saveChatState(chatId: Long, stream: Int, fromId: Long, done: Boolean) {
+        val v = ContentValues().apply {
+            put("chat_id", chatId)
+            put("stream", stream)
+            put("from_id", fromId)
+            put("done", if (done) 1 else 0)
+        }
+        db.insertWithOnConflict("chats", null, v, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+}

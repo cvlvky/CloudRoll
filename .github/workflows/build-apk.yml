@@ -3,13 +3,18 @@ name: Build APK
 on:
   push:
     branches: [main, dev]
+  # Pull requests into main are built and tested first; only the merge to main publishes.
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: write
 
+# One queue per branch or pull request, so a pull request build never pushes a release build
+# for main out of the queue.
 concurrency:
-  group: build-apk
+  group: build-apk-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -36,13 +41,17 @@ jobs:
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           if [ -x "$SDKM" ]; then yes | "$SDKM" --licenses > /dev/null || true; "$SDKM" "platforms;android-37" > /dev/null || true; fi
 
+      # Pull request builds run code from the pull request, so they never see the signing key:
+      # their APK is signed with the throwaway debug key and is not published.
       - name: Restore the signing key
+        if: github.event_name != 'pull_request'
         uses: actions/cache/restore@v4
         with:
           path: ~/.cloudroll-key
           key: cloudroll-signing-key-v1
 
       - name: Signing key (kept private, never published)
+        if: github.event_name != 'pull_request'
         env:
           KEY_B64: ${{ secrets.CLOUDROLL_KEYSTORE_B64 }}
         run: |
@@ -61,7 +70,7 @@ jobs:
 
       - name: Save the signing key for the next build
         uses: actions/cache/save@v4
-        if: always()
+        if: always() && github.event_name != 'pull_request'
         continue-on-error: true
         with:
           path: ~/.cloudroll-key
@@ -75,6 +84,19 @@ jobs:
           chmod +x gradlew
           set -o pipefail
           ./gradlew --no-daemon assembleRelease 2>&1 | tee build.log
+
+      - name: Keep Robolectric's Android jars between builds
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-sdk35-v1
+
+      # Logic tests, the index database against real SQLite, and phone-size screenshots of the new
+      # screens in light and dark. A failure stops the build before anything is published.
+      - name: Run the tests and draw the screenshots
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon testDebugUnitTest 2>&1 | tee test.log
 
       - name: Name the APK
         run: |
@@ -113,6 +135,20 @@ jobs:
           if [ -f build.log ]; then
             grep -nE '^e: |error:|ERROR|FAILURE|What went wrong|Could not|> Task .* FAILED|Unresolved|Exception' build.log | head -300 > /tmp/cilog/errors.txt || true
             tail -n 400 build.log > /tmp/cilog/build-tail.log
+          fi
+          if [ -f test.log ]; then
+            grep -nE '^e: |FAILED|What went wrong|Exception|AssertionError|expected:' test.log | head -300 > /tmp/cilog/test-errors.txt || true
+            tail -n 300 test.log > /tmp/cilog/test-tail.log
+          fi
+          R=app/build/test-results/testDebugUnitTest
+          if ls $R/*.xml > /dev/null 2>&1; then
+            grep -h "<testsuite " $R/*.xml | sed -E 's/.*name="([^"]+)" tests="([0-9]+)".*failures="([0-9]+)" errors="([0-9]+)".*/\1 tests=\2 failures=\3 errors=\4/' > /tmp/cilog/tests.txt || true
+            mkdir -p /tmp/cilog/failures
+            for f in $(grep -l "<failure" $R/*.xml 2>/dev/null); do cp "$f" /tmp/cilog/failures/; done
+          fi
+          if ls app/build/outputs/roborazzi/*.png > /dev/null 2>&1; then
+            mkdir -p /tmp/cilog/screenshots
+            cp app/build/outputs/roborazzi/*.png /tmp/cilog/screenshots/
           fi
           cd /tmp/cilog
           git init -q

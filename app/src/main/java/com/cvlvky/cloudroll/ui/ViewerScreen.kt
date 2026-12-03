@@ -204,7 +204,9 @@ fun ViewerScreen(listId: Int, start: Int) {
                 Column(Modifier.weight(1f)) {
                     Text(Tg.chatTitle(current.chatId), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        "${Fmt.dateTime(current.date)}${if (list.size > 1) "  ·  ${pager.currentPage + 1} of ${list.size}" else ""}",
+                        "${Fmt.dateTime(current.date)}" +
+                            (if (current.format.isNotEmpty()) "  ·  " + com.cvlvky.cloudroll.gallery.Formats.badge(current.format) + " " + Fmt.size(current.size) else "") +
+                            (if (list.size > 1) "  ·  ${pager.currentPage + 1} of ${list.size}" else ""),
                         color = Color.White.copy(alpha = 0.75f),
                         maxLines = 1,
                         style = MaterialTheme.typography.bodySmall,
@@ -312,14 +314,35 @@ private fun PhotoPage(m: TgMedia, onTap: () -> Unit, onZoom: (Boolean) -> Unit) 
             if (path == null) failed = true
         }
     }
+    var undecodable by remember(m.key) { mutableStateOf(false) }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val p = path
-        if (p != null) {
+        if (p != null && undecodable) {
+            // A format no decoder on this phone reads (TIFF, PSD, some RAW): show the preview and offer another app.
+            TdImage(m.thumb, m.mini, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 120.dp)
+                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+                    .padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    "This ${com.cvlvky.cloudroll.gallery.Formats.badge(m.format).ifBlank { "picture" }} can't be shown here.",
+                    color = Color.White,
+                )
+                TextButton(onClick = { openFile(ctx, p, m.mime) }) { Text("Open with another app") }
+            }
+        } else if (p != null) {
             val state = rememberZoomableImageState(rememberZoomableState(zoomSpec = ZoomSpec(maxZoomFactor = 8f)))
             val isZoomed = (state.zoomableState.zoomFraction ?: 0f) > 0.02f
             LaunchedEffect(isZoomed) { onZoom(isZoomed) }
             ZoomableAsyncImage(
-                model = ImageRequest.Builder(ctx).data(File(p)).build(),
+                model = ImageRequest.Builder(ctx)
+                    .data(File(p))
+                    .listener(onError = { _, _ -> undecodable = true })
+                    .build(),
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
                 state = state,
@@ -612,6 +635,7 @@ private fun InfoDialog(m: TgMedia, onDismiss: () -> Unit) {
                 if (m.width > 0) Text("Dimensions: ${m.width} × ${m.height}")
                 if (m.duration > 0) Text("Length: ${Fmt.duration(m.duration)}")
                 if (m.fileName.isNotBlank()) Text("File: ${m.fileName}")
+                if (m.format.isNotEmpty()) Text("Format: ${com.cvlvky.cloudroll.gallery.Formats.badge(m.format)}${if (m.format in com.cvlvky.cloudroll.gallery.Formats.RAW_EXTS) " (camera RAW, ${m.format.uppercase()})" else ""} · sent as a file, full quality")
                 exif.forEach { Text(it) }
                 if (!m.canSave) Text("Saving and sharing are turned off in this chat.")
                 if (m.caption.isNotBlank()) Text(m.caption, maxLines = 8, overflow = TextOverflow.Ellipsis)
