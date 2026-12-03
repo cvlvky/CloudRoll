@@ -79,13 +79,43 @@ object FaceScan {
     @Volatile
     private var mobileThisTime = false
 
-    /** True while CloudRoll is on screen; looking pauses when it goes to the background. */
+    /** True while CloudRoll is on screen; looking stops when it goes to the background. */
     @Volatile
     var inFront = false
         private set
 
+    /** True while the charging job ([FaceJob]) has its few minutes. */
+    @Volatile
+    private var inJob = false
+
+    /** CloudRoll came to the screen (start looking, when People is on) or left it (stop). */
     fun appInFront(front: Boolean) {
         inFront = front
+        if (front) start() else if (!inJob) stop()
+    }
+
+    /**
+     * The charging job's turn: looks until [deadline] or until every photo is done, then stops
+     * unless CloudRoll is open.
+     */
+    suspend fun runForJob(deadline: Long) {
+        if (!::appContext.isInitialized || !Prefs.faceGroups.value) return
+        inJob = true
+        try {
+            start()
+            while (System.currentTimeMillis() < deadline) {
+                delay(5_000)
+                if (job?.isActive != true || _state.value.done) break
+            }
+        } finally {
+            jobStopped()
+        }
+    }
+
+    /** The job's time is up (or Android ended it). */
+    fun jobStopped() {
+        inJob = false
+        if (!inFront) stop()
     }
 
     fun init(context: Context) {
@@ -112,7 +142,9 @@ object FaceScan {
                     bump()
                 }
             }
+            FaceScheduler.update(appContext)
         }
+        if (inFront) start()
     }
 
     fun forgetAccount() {
@@ -138,6 +170,8 @@ object FaceScan {
                 _state.value = State()
                 bump()
             }
+            // People still on: start again from the newest photo.
+            if (inFront) start()
         }
     }
 
@@ -194,7 +228,7 @@ object FaceScan {
 
     /** Why not to look now, or null. */
     private fun reasonToWait(): String? = when {
-        !inFront -> "Paused while CloudRoll is closed"
+        !inFront && !inJob -> "Paused while CloudRoll is closed"
         Tg.client == null -> "Waiting for Telegram"
         batteryLow() -> "Paused while the battery is low"
         metered() && !Prefs.faceMobile.value && !mobileThisTime -> "Waiting for Wi-Fi"
@@ -211,7 +245,8 @@ object FaceScan {
     }
 
     private suspend fun run() {
-        if (!usable()) return
+        // Just opened: Telegram may still be signing in.
+        if (withTimeoutOrNull(60_000) { while (!usable()) delay(1_000) } == null) return
         Tg.loadArchivedChats()
         val engine = withContext(Dispatchers.IO) { runCatching { FaceEngine(appContext) } }.getOrElse { e ->
             Log.w(TAG, "Face finder failed to start", e)

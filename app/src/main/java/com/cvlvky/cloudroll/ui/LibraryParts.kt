@@ -148,7 +148,7 @@ fun MoviesLibraryContent(
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item(key = "films") { FilterChip(selected = !series, onClick = { onSeries(false) }, label = { Text("Films · ${films.size}") }) }
                 item(key = "series") { FilterChip(selected = series, onClick = { onSeries(true) }, label = { Text("Series · ${shows.size}") }) }
-                if (!series) {
+                if (!series && films.isNotEmpty()) {
                     FilmSort.entries.forEach { s ->
                         item(key = s.name) { FilterChip(selected = sort == s, onClick = { onSort(s) }, label = { Text(s.label) }) }
                     }

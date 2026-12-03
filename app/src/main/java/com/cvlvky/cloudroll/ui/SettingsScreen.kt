@@ -216,14 +216,16 @@ fun SettingsScreen() {
             SwitchRow(
                 Icons.Filled.Face,
                 "Group photos by faces",
-                "Finds faces in your photos on this phone and puts each person's photos together",
+                "Finds faces in your photos on this phone and puts each person's photos together. Works while the app is open and while charging.",
                 faceGroups,
             ) {
                 Prefs.faceGroups.value = it
                 if (it) com.cvlvky.cloudroll.faces.FaceScan.start() else com.cvlvky.cloudroll.faces.FaceScan.stop()
+                com.cvlvky.cloudroll.faces.FaceScheduler.update(ctx)
             }
             SwitchRow(Icons.Filled.SignalCellularAlt, "Look for faces on mobile data", "Normally it waits for Wi-Fi: it downloads each photo once", faceMobile) {
                 Prefs.faceMobile.value = it
+                com.cvlvky.cloudroll.faces.FaceScheduler.update(ctx)
             }
             SwitchRow(Icons.Filled.Campaign, "Include channels", "Normally only your chats, groups and Saved Messages", faceChannels) {
                 Prefs.faceChannels.value = it
