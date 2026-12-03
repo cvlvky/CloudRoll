@@ -71,6 +71,18 @@ android {
         abortOnError = false
     }
 
+    // JVM tests: plain logic tests, plus Robolectric screenshots of the new screens (Roborazzi writes
+    // them to app/build/outputs/roborazzi, and CI keeps them on the ci-log branch).
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all {
+                it.systemProperty("roborazzi.test.record", "true")
+                it.maxHeapSize = "3g"
+            }
+        }
+    }
+
     dependenciesInfo {
         includeInApk = false
         includeInBundle = false
@@ -109,8 +121,23 @@ dependencies {
 
     // Images: Coil loads and caches pictures (Telegram files and movie posters); Telephoto zooms
     // big photos with sub-sampling, so a 50 MP original stays sharp without filling the memory.
-    implementation("io.coil-kt.coil3:coil-compose:3.5.0")
-    implementation("io.coil-kt.coil3:coil-network-okhttp:3.5.0")
-    implementation("io.coil-kt.coil3:coil-gif:3.5.0")
+    // Android itself decodes JPEG, PNG, WebP, GIF, BMP, ICO, HEIC/HEIF, AVIF and camera RAW (DNG and
+    // others); coil-gif animates GIF/WebP/HEIF, coil-svg draws SVG, and jxl-coder adds JPEG XL.
+    implementation("io.coil-kt.coil3:coil-compose:3.6.3")
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
+    implementation("io.coil-kt.coil3:coil-gif:3.6.3")
+    implementation("io.coil-kt.coil3:coil-svg:3.6.3")
+    implementation("io.github.awxkee:jxl-coder:2.2.0")
     implementation("me.saket.telephoto:zoomable-image-coil3:0.16.0")
+
+    // Installs the ahead-of-time profiles that Compose and the other libraries ship, so a sideloaded
+    // APK starts and scrolls faster from the first days, not only after Android's own learning.
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.16.1")
+    testImplementation("androidx.test.ext:junit:1.3.0")
+    testImplementation("androidx.test:core:1.7.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.66.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.66.0")
 }

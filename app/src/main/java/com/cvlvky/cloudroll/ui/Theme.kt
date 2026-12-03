@@ -56,3 +56,9 @@ fun CloudRollTheme(content: @Composable () -> Unit) {
     }
     MaterialTheme(colorScheme = scheme, content = content)
 }
+
+/** The app's own colours, without reading Settings: used by the screenshot tests. */
+@Composable
+fun PreviewTheme(dark: Boolean, content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = if (dark) Dark else Light, content = content)
+}

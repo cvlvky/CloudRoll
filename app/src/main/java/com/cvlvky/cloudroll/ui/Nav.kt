@@ -34,6 +34,16 @@ sealed interface Screen {
         override val key get() = "movie:$id"
     }
 
+    /** One chat's photos and videos as an album. */
+    data class Album(val chatId: Long) : Screen {
+        override val key get() = "album:$chatId"
+    }
+
+    /** Telegram's own search over photos and videos. */
+    data class MediaSearch(val query: String) : Screen {
+        override val key get() = "mediasearch:$query"
+    }
+
     /** Telegram videos matching some text (series, or a film TMDB does not know). */
     data class TgSearch(val query: String) : Screen {
         override val key get() = "tgsearch:$query"
