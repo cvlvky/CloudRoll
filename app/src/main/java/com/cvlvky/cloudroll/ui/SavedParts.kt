@@ -136,9 +136,9 @@ fun SavedStorageCard(totals: List<CategoryTotal>, onOpen: (Category) -> Unit) {
                     Box(Modifier.weight(weights[i]).fillMaxSize().background(categoryColor(t.category)))
                 }
             }
-            // The key, three to a line so every kind shows.
+            // The key, two to a line so every kind and size shows in full.
             Column(Modifier.padding(top = 8.dp)) {
-                for (line in totals.chunked(3)) {
+                for (line in totals.chunked(2)) {
                     Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
                         for (t in line) {
                             Row(Modifier.weight(1f).clickable { onOpen(t.category) }, verticalAlignment = Alignment.CenterVertically) {
@@ -153,7 +153,7 @@ fun SavedStorageCard(totals: List<CategoryTotal>, onOpen: (Category) -> Unit) {
                                 )
                             }
                         }
-                        repeat(3 - line.size) { Spacer(Modifier.weight(1f)) }
+                        repeat(2 - line.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
