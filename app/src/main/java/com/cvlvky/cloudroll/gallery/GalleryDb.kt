@@ -258,6 +258,11 @@ object GalleryDb {
 
     // ---- Sync state ----
 
+    /** Forgets how far each pass got (not what it found), so the next pass starts from the newest. */
+    fun resetStreams() {
+        db.execSQL("DELETE FROM streams")
+    }
+
     fun stream(id: Int): StreamState =
         db.rawQuery("SELECT head, tail, done, scanned FROM streams WHERE id = ?", arrayOf(id.toString())).use { c ->
             if (c.moveToFirst()) StreamState(c.getInt(0), c.getInt(1), c.getInt(2) != 0, c.getInt(3)) else StreamState(0, 0, false)

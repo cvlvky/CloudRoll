@@ -97,6 +97,8 @@ object SaveEngine {
     fun cancel() {
         cancelled = true
         queue.clear()
+        // Nothing was running to say it stopped.
+        if (!mutex.isLocked) state.update { it.copy(running = false) }
     }
 
     private fun kindOfMime(mime: String): Kind = when {
@@ -120,15 +122,19 @@ object SaveEngine {
         true
     }
 
+    /** When waiting for Wi-Fi ends for this run of the queue (0 = no wait yet): three hours in all. */
+    @Volatile
+    private var wifiDeadline = 0L
+
     /**
-     * Link downloads with "Only on Wi-Fi" on wait for Wi-Fi, for up to three hours. False when stopped
-     * or still no Wi-Fi by then.
+     * Link downloads with "Only on Wi-Fi" on wait for Wi-Fi, three hours at most in one run of the
+     * queue (shared by every file and part). False when stopped, or still on mobile data after that.
      */
     private suspend fun waitForWifi(ctx: Context, item: Item): Boolean {
         if (!item.fromLinks || !Prefs.downloadWifiOnly.value) return true
-        val giveUpAt = System.currentTimeMillis() + 3 * 60 * 60_000L
         while (!cancelled && metered(ctx)) {
-            if (System.currentTimeMillis() > giveUpAt) return false
+            if (wifiDeadline == 0L) wifiDeadline = System.currentTimeMillis() + 3 * 60 * 60_000L
+            if (System.currentTimeMillis() > wifiDeadline) return false
             state.update { it.copy(currentName = "Waiting for Wi-Fi", currentPct = 0) }
             delay(15_000)
         }
@@ -139,17 +145,16 @@ object SaveEngine {
 
     suspend fun drain(ctx: Context) = mutex.withLock {
         state.update { it.copy(running = true) }
-        var gaveUpOnWifi = false
+        wifiDeadline = 0L
         try {
             while (!cancelled) {
                 val item = queue.poll() ?: break
                 val name = if (item.parts.isNotEmpty()) item.joinedName else item.media.displayName
                 val mime = if (item.parts.isNotEmpty()) guessMime(item.joinedName) else item.media.mime
                 val shownName = if (item.parts.isNotEmpty()) item.joinedName else fileNameFor(item.media)
-                if (item.fromLinks && (gaveUpOnWifi || !waitForWifi(ctx, item))) {
+                if (item.fromLinks && !waitForWifi(ctx, item)) {
                     if (cancelled) break
-                    // Waited hours for Wi-Fi: this and the link downloads after it are not done.
-                    gaveUpOnWifi = true
+                    // Waited three hours for Wi-Fi in this run: link downloads still on mobile data are not done.
                     record(Result(shownName, -1, null, mime, "No Wi-Fi for hours. Download it again from links"))
                     state.update { it.copy(done = it.done + 1, failed = it.failed + 1) }
                     continue
@@ -221,7 +226,8 @@ object SaveEngine {
         var ok = false
         try {
             for ((i, part) in item.parts.withIndex()) {
-                if (cancelled || !waitForWifi(ctx, item)) return Triple(-1, null, "Stopped")
+                if (cancelled) return Triple(-1, null, "Stopped")
+                if (!waitForWifi(ctx, item)) return Triple(-1, null, "No Wi-Fi for hours. Download it again from links")
                 state.update { it.copy(currentName = "${item.joinedName} · part ${i + 1} of ${item.parts.size}") }
                 val path = download(part, i, item.parts.size) ?: return Triple(-1, null, "Part ${i + 1} didn't download")
                 File(path).inputStream().use { it.copyTo(pending.out, 256 * 1024) }

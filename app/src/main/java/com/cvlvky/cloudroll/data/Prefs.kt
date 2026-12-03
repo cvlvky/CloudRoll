@@ -96,6 +96,8 @@ object Prefs {
     val galleryChats = strings("gallery_chats")
     val albumSort = int("album_sort", 0)
     val indexEverything = bool("index_everything", false)
+    /** The gallery index has walked again since archived chats were added to it. */
+    val indexWalkedArchive = bool("index_walked_archive", false)
     /** The Telegram user the gallery index was built for; 0 before the first build. */
     val indexOwner = long("index_owner", 0L)
     val starred = strings("starred")

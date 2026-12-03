@@ -53,6 +53,14 @@ class TransferService : Service() {
     private var saveJob: Job? = null
     private var uploadJob: Job? = null
 
+    /** Set first thing in onDestroy: late job completions must not start work on a finished service. */
+    @Volatile
+    private var destroyed = false
+
+    /** The newest start, so finishing never stops a start that arrived in the same moment. */
+    @Volatile
+    private var lastStartId = 0
+
     /** Which kinds of work ran since the service started, so the summary only tells about those. */
     private val ran = java.util.Collections.synchronizedSet(HashSet<String>())
     private var notifyJob: Job? = null
@@ -60,6 +68,7 @@ class TransferService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         ServiceCompat.startForeground(this, ONGOING_ID, build("Getting ready…", "", 0, 0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         if (intent?.action == ACTION_STOP) {
             stopAll()
@@ -120,6 +129,7 @@ class TransferService : Service() {
     /** Starts the save and upload queues when they have files and nothing is working on them. */
     @Synchronized
     private fun startQueues() {
+        if (destroyed) return
         if (saveJob?.isActive != true && SaveEngine.hasWork()) {
             ran += "save"
             saveJob = scope.launch { SaveEngine.drain(applicationContext) }
@@ -152,6 +162,8 @@ class TransferService : Service() {
 
     @Synchronized
     private fun checkDone() {
+        if (destroyed) return
+        val startedWith = lastStartId
         // Files added just as a queue finished get a new run instead of leaving the service idle.
         startQueues()
         val busy = backupJob?.isActive == true || saveJob?.isActive == true || uploadJob?.isActive == true
@@ -176,11 +188,12 @@ class TransferService : Service() {
                 .build()
             getSystemService(NotificationManager::class.java)?.notify(DONE_ID, done)
         }
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        // Stops only if no newer start came in meanwhile (that one keeps the service and its notification).
+        stopSelfResult(startedWith)
     }
 
     override fun onDestroy() {
+        destroyed = true
         scope.cancel()
         super.onDestroy()
     }

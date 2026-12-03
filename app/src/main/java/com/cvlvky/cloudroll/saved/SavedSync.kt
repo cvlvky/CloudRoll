@@ -152,9 +152,11 @@ object SavedSync {
                     }
                     if (done) SavedDb.setMeta("loaded", "1")
                 } else {
-                    readHistory(chatId, from = 0L, stopAt = head) { newest, _ ->
-                        if (newest > (SavedDb.meta("head")?.toLongOrNull() ?: 0L)) SavedDb.setMeta("head", newest.toString())
-                    }
+                    // The stop point moves only once the catch-up got all the way, so a read cut short
+                    // is done again next time instead of leaving a gap.
+                    var newestSeen = head
+                    val caughtUp = readHistory(chatId, from = 0L, stopAt = head) { newest, _ -> if (newest > newestSeen) newestSeen = newest }
+                    if (caughtUp && newestSeen > head) SavedDb.setMeta("head", newestSeen.toString())
                     if (SavedDb.meta("loaded") != "1") {
                         val tail = SavedDb.meta("tail")?.toLongOrNull() ?: 0L
                         val done = readHistory(chatId, from = tail, stopAt = 0L) { _, oldest -> SavedDb.setMeta("tail", oldest.toString()) }
@@ -401,39 +403,79 @@ object SavedSync {
 
     /**
      * Sends the folders to Saved Messages a few seconds after the last change, one send at a time and
-     * never cut off half way. Nothing is sent before this phone has looked for an older backup, and
-     * not while files are being uploaded (one backup when they are done).
+     * never cut off half way. Nothing is sent before this phone has looked for an older backup, nor
+     * while files are being uploaded (one backup when they are done, waiting half an hour at most).
+     * A failed send is tried again later, waiting longer each time, and given up after four tries
+     * until the next change.
      */
     private fun scheduleBackup() {
         if (!::appContext.isInitialized || !Prefs.savedBackup.value) return
-        backupDirty = true
         synchronized(this) {
+            backupDirty = true
             if (backupJob?.isActive == true) return
-            backupJob = scope.launch {
-                while (backupDirty) {
-                    delay(8_000)
-                    while (UploadEngine.state.value.running) delay(5_000)
-                    if (!usable() || SavedDb.meta("restored") != "1" || !Prefs.savedBackup.value) break
-                    backupDirty = false
-                    try {
-                        uploadBackup()
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Folder backup failed", e)
-                    }
-                }
+            backupJob = scope.launch { backupLoop() }
+        }
+    }
+
+    private suspend fun backupLoop() {
+        var failures = 0
+        while (true) {
+            // Whether to stop is decided under the lock, so a change that comes in now is not missed.
+            val stop = synchronized(this) {
+                if (!backupDirty) backupJob = null
+                !backupDirty
             }
+            if (stop) return
+            delay(8_000)
+            var waited = 0L
+            while (UploadEngine.state.value.running && waited < 30 * 60_000L) {
+                delay(5_000)
+                waited += 5_000
+            }
+            if (!usable() || SavedDb.meta("restored") != "1" || !Prefs.savedBackup.value) {
+                synchronized(this) { backupJob = null }
+                return
+            }
+            backupDirty = false
+            val wait = try {
+                uploadBackup()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Folder backup failed", e)
+                30
+            }
+            if (wait == null) {
+                failures = 0
+            } else if (++failures < 4) {
+                backupDirty = true
+                val backoff = (30L shl (failures - 1)).coerceAtMost(3_600L)
+                delay(maxOf(wait.toLong(), backoff) * 1000L)
+            }
+        }
+    }
+
+    /** Before signing out: sends folder changes that are not in the backup yet. */
+    suspend fun flushBackup() {
+        if (!::appContext.isInitialized || !backupDirty || !Prefs.savedBackup.value || !usable()) return
+        if (SavedDb.meta("restored") != "1") return
+        val running = backupJob
+        if (running?.isActive == true) {
+            running.join()
+        } else {
+            backupDirty = false
+            runCatching { uploadBackup() }
         }
     }
 
     private fun isOurBackup(m: Message?): Boolean =
         m != null && m.forwardInfo == null && (m.content as? MessageDocument)?.document?.fileName == BACKUP_NAME
 
-    private suspend fun uploadBackup() {
+    /** Sends the backup file. Null when it went (or there was nothing to do), else seconds to wait before trying again. */
+    private suspend fun uploadBackup(): Int? {
         val chatId = savedChatId()
-        val c = Tg.client ?: return
-        if (chatId == 0L) return
+        val c = Tg.client ?: return 60
+        if (chatId == 0L) return null
         // Its own folder, so the file keeps its name and a send still going on keeps its file.
         val dir = File(appContext.cacheDir, "folders_backup/${System.nanoTime()}").apply { mkdirs() }
         try {
@@ -444,16 +486,15 @@ object SavedSync {
                 caption = FormattedText(text = "CloudRoll keeps your Saved tab folders in this file. Keep it to get them back on a new phone.", entities = emptyArray<TextEntity>()),
             )
             val sent = c.sendMessage(chatId = chatId, inputMessageContent = content)
-            if (sent !is TdlResult.Success) return
+            if (sent !is TdlResult.Success) return GalleryWords.floodWaitSeconds((sent as TdlResult.Failure).message) ?: 60
             val tempId = sent.result.id
             val result = withTimeoutOrNull(180_000) { Tg.sendResults.first { it.oldMessageId == tempId } }
             if (result == null || result.error != null) {
-                // Not sent: take the waiting message away, and try again after the next change.
-                if (result == null) c.deleteMessages(chatId = chatId, messageIds = longArrayOf(tempId), revoke = true)
-                backupDirty = true
-                return
+                // Not sent: the waiting or failed message is taken away; the caller tries again later.
+                c.deleteMessages(chatId = chatId, messageIds = longArrayOf(tempId), revoke = true)
+                return result?.error?.let { GalleryWords.floodWaitSeconds(it) } ?: 60
             }
-            if (!usable()) return
+            if (!usable()) return null
             val previous = SavedDb.meta("backup_msg")?.toLongOrNull()
             SavedDb.setMeta("backup_msg", result.newMessageId.toString())
             if (previous != null && previous != result.newMessageId) {
@@ -461,6 +502,7 @@ object SavedSync {
                 val old = c.getMessage(chatId = chatId, messageId = previous).orNull()
                 if (isOurBackup(old)) c.deleteMessages(chatId = chatId, messageIds = longArrayOf(previous), revoke = true)
             }
+            return null
         } finally {
             dir.deleteRecursively()
         }
@@ -479,14 +521,20 @@ object SavedSync {
             fromMessageId = 0, offset = 0, limit = 20, filter = SearchMessagesFilterDocument(),
         )
         if (r is TdlResult.Failure) return
-        val found = r.orNull()?.messages?.filter { isOurBackup(it) }?.maxByOrNull { it.id }
-        if (found != null) {
+        val backups = r.orNull()?.messages?.filter { isOurBackup(it) }?.sortedByDescending { it.id }.orEmpty()
+        val present = SavedDb.items().mapTo(HashSet()) { it.msgId }
+        for (found in backups) {
             val doc = (found.content as MessageDocument).document.document
+            // Not downloaded (no connection): try again on the next refresh.
             val path = Tg.localPath(doc, 32) ?: return
-            val json = File(path).readText()
-            val present = SavedDb.items().mapTo(HashSet()) { it.msgId }
-            SavedDb.importJson(json, present)
-            SavedDb.setMeta("backup_msg", found.id.toString())
+            // A file that can't be read (damaged, or someone else's file of that name): the next older one.
+            val ok = runCatching { SavedDb.importJson(File(path).readText(), present) }
+                .onFailure { Log.w(TAG, "A folder backup couldn't be read", it) }
+                .isSuccess
+            if (ok) {
+                SavedDb.setMeta("backup_msg", found.id.toString())
+                break
+            }
         }
         SavedDb.setMeta("restored", "1")
         bump()

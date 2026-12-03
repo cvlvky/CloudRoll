@@ -284,6 +284,12 @@ object IndexSync {
 
     private suspend fun run() {
         refreshStatus(running = true)
+        // Once, after the update that added archived chats: the pass walks again from the newest so
+        // archived chats' older photos come in too (what is indexed stays; the usual caps apply).
+        if (!Prefs.indexWalkedArchive.value) {
+            runCatching { GalleryDb.resetStreams() }
+            Prefs.indexWalkedArchive.value = true
+        }
         val now = System.currentTimeMillis()
         if (now - lastHeadSync > HEAD_EVERY_MS) {
             var ok = true

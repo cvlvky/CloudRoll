@@ -67,6 +67,8 @@ object UploadEngine {
     fun cancel() {
         cancelled = true
         queue.clear()
+        // Nothing was running to say it stopped.
+        if (!mutex.isLocked) state.update { it.copy(running = false) }
     }
 
     fun hasWork(): Boolean = queue.isNotEmpty()
@@ -168,7 +170,13 @@ object UploadEngine {
                             }
                         }
                         try {
-                            withTimeoutOrNull(300_000L + maxOf(size, 0L) / 40L) { Tg.sendResults.first { it.oldMessageId == tempId } }
+                            // Waits in short steps, so Stop or signing out ends the wait at once.
+                            val deadline = System.currentTimeMillis() + 300_000L + maxOf(size, 0L) / 40L
+                            var got: com.cvlvky.cloudroll.tg.SendResult? = null
+                            while (got == null && !cancelled && Tg.client === c && System.currentTimeMillis() < deadline) {
+                                got = withTimeoutOrNull(5_000) { Tg.sendResults.first { it.oldMessageId == tempId } }
+                            }
+                            got
                         } finally {
                             watcher?.cancel()
                         }

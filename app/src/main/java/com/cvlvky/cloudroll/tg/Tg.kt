@@ -426,13 +426,17 @@ object Tg {
         Db.clearBackups()
         Db.clearSaved()
         IndexSync.forgetAccount()
-        SavedSync.forgetAccount()
         TileCache.clear()
         // Files waiting to be saved or uploaded belong to the account signing out.
         com.cvlvky.cloudroll.transfer.SaveEngine.cancel()
         com.cvlvky.cloudroll.transfer.SaveEngine.clearResults()
         com.cvlvky.cloudroll.saved.UploadEngine.cancel()
-        scope.launch { c.logOut() }
+        scope.launch {
+            // Folder changes from the last few seconds go to their backup file before signing out.
+            withTimeoutOrNull(20_000) { SavedSync.flushBackup() }
+            SavedSync.forgetAccount()
+            c.logOut()
+        }
     }
 
     // ---- Chats ----

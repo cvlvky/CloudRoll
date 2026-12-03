@@ -73,6 +73,10 @@ class ChatChooserTest {
         assertTrue(BestCount.unknown(null, null))
         assertTrue(BestCount.unknown(null, ChatCount(-1, -1, 0)))
         assertFalse(BestCount.unknown(null, ChatCount(0, 0, 0)))
+        // One of the two counts came back: what is known shows, and it is asked again later.
+        assertFalse(BestCount.unknown(null, ChatCount(-1, 3, 0)))
+        assertFalse(BestCount.failed(null, ChatCount(-1, 3, 0)))
+        assertEquals(0 to 3, BestCount.of(null, ChatCount(-1, 3, 0)))
         assertFalse(BestCount.hasMedia(null, ChatCount(0, 0, 0)))
         val now = 1_800_000_000_000L
         assertTrue(ChatCounts.stale(null, now))
