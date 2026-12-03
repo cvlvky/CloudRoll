@@ -8,7 +8,6 @@ import com.cvlvky.cloudroll.tg.Kind
 import com.cvlvky.cloudroll.tg.Tg
 import com.cvlvky.cloudroll.tg.toMedia
 import dev.g000sha256.tdl.TdlResult
-import dev.g000sha256.tdl.dto.ChatListMain
 import dev.g000sha256.tdl.dto.FoundMessages
 import dev.g000sha256.tdl.dto.Message
 import dev.g000sha256.tdl.dto.MessageAnimation
@@ -209,11 +208,51 @@ object IndexSync {
     private suspend fun stopJob() {
         job?.cancelAndJoin()
         job = null
+        chosenJob?.cancelAndJoin()
+        chosenJob = null
+        synchronized(chosenQueue) { chosenQueue.clear() }
         session.clear()
+    }
+
+    private var chosenJob: Job? = null
+    private val chosenQueue = ArrayDeque<Long>()
+
+    /** A chat was unticked: it no longer waits to be indexed in full. */
+    fun unchoose(chatId: Long) {
+        synchronized(chosenQueue) { chosenQueue.remove(chatId) }
+    }
+
+    /**
+     * Chats you ticked for the gallery: all their photos and videos are indexed in the background,
+     * one chat at a time, whatever the data caps of the general pass.
+     */
+    fun completeChats(chatIds: Collection<Long>) {
+        if (!::appContext.isInitialized || chatIds.isEmpty()) return
+        scope.launch {
+            lifecycle.withLock {
+                if (!usable()) return@withLock
+                synchronized(chosenQueue) { chatIds.forEach { if (it !in chosenQueue) chosenQueue.addLast(it) } }
+                if (chosenJob?.isActive == true) return@withLock
+                chosenJob = scope.launch {
+                    while (true) {
+                        val id = synchronized(chosenQueue) { chosenQueue.removeFirstOrNull() } ?: break
+                        if (!usable()) break
+                        try {
+                            completeChat(id)
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Indexing a chosen chat stopped", e)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun clearAll() {
         GalleryDb.clear()
+        ChatCounts.clear()
         epoch++
         lastHeadSync = 0L
         demandPages = 0
@@ -245,6 +284,12 @@ object IndexSync {
 
     private suspend fun run() {
         refreshStatus(running = true)
+        // Once, after the update that added archived chats: the pass walks again from the newest so
+        // archived chats' older photos come in too (what is indexed stays; the usual caps apply).
+        if (!Prefs.indexWalkedArchive.value) {
+            runCatching { GalleryDb.resetStreams() }
+            Prefs.indexWalkedArchive.value = true
+        }
         val now = System.currentTimeMillis()
         if (now - lastHeadSync > HEAD_EVERY_MS) {
             var ok = true
@@ -341,8 +386,9 @@ object IndexSync {
             delay(5_000)
             return null
         }
+        // Every chat, archived ones too (null searches all chat lists).
         val r = c.searchMessages(
-            chatList = ChatListMain(),
+            chatList = null,
             query = "",
             offset = offset,
             limit = PAGE,

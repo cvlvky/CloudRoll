@@ -66,9 +66,9 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -80,6 +80,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -94,6 +95,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.cvlvky.cloudroll.gallery.AlbumRow
+import com.cvlvky.cloudroll.gallery.BestCount
+import com.cvlvky.cloudroll.gallery.ChatCount
 import com.cvlvky.cloudroll.gallery.Formats
 import com.cvlvky.cloudroll.gallery.GType
 import com.cvlvky.cloudroll.gallery.GalleryWords
@@ -107,6 +111,7 @@ import com.cvlvky.cloudroll.tg.ChatInfo
 import com.cvlvky.cloudroll.tg.TgMedia
 import com.cvlvky.cloudroll.util.Fmt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
@@ -613,7 +618,18 @@ private fun OptionSwitch(title: String, text: String, on: Boolean, onChange: (Bo
     }
 }
 
-data class ChatPick(val chatId: Long, val title: String, val info: ChatInfo?, val photos: Int, val videos: Int)
+data class ChatPick(
+    val chatId: Long,
+    val title: String,
+    val info: ChatInfo?,
+    val photos: Int,
+    val videos: Int,
+    /** False while the chat is neither indexed nor counted yet. */
+    val known: Boolean = true,
+    val archived: Boolean = false,
+    /** Telegram couldn't count it (a secret chat, or one you left). */
+    val failed: Boolean = false,
+)
 
 /** Tick the chats the gallery should show; none ticked shows every chat. */
 @Composable
@@ -623,11 +639,22 @@ fun ChatChooserContent(
     onToggle: (Long) -> Unit,
     onShowAll: () -> Unit,
     onDone: () -> Unit,
+    onVisible: (List<Long>) -> Unit = {},
 ) {
     var query by remember { mutableStateOf("") }
-    val shown = remember(chats, query) {
+    var withMedia by remember { mutableStateOf(false) }
+    val shown = remember(chats, query, withMedia) {
         val q = query.trim().lowercase(Locale.getDefault())
-        if (q.isEmpty()) chats else chats.filter { it.title.lowercase(Locale.getDefault()).contains(q) }
+        chats.filter { c ->
+            (q.isEmpty() || c.title.lowercase(Locale.getDefault()).contains(q)) &&
+                (!withMedia || c.chatId in chosen || !c.known || c.photos + c.videos > 0)
+        }
+    }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(shown, listState) {
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? Long } }
+            .distinctUntilChanged()
+            .collect { onVisible(it) }
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
         Text("Chats in your gallery", style = MaterialTheme.typography.titleLarge)
@@ -647,7 +674,17 @@ fun ChatChooserContent(
                 modifier = Modifier.weight(1f),
             )
         }
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 460.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            FilterChip(selected = !withMedia, onClick = { withMedia = false }, label = { Text("All chats") })
+            FilterChip(selected = withMedia, onClick = { withMedia = true }, label = { Text("With photos or videos") })
+        }
+        Text(
+            GalleryWords.count(shown.size, "chat", "chats"),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
+        )
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 460.dp), state = listState) {
             items(shown, key = { it.chatId }) { c ->
                 Row(
                     Modifier
@@ -659,7 +696,11 @@ fun ChatChooserContent(
                     MiniAvatar(c.title, c.info, 40.dp)
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                         Text(c.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-                        Text(GalleryWords.albumCounts(c.photos, c.videos), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            GalleryWords.pickLine(c.photos, c.videos, c.known, c.archived, c.failed),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                     Checkbox(checked = c.chatId in chosen, onCheckedChange = { onToggle(c.chatId) })
                 }
@@ -710,10 +751,15 @@ fun AlbumsContent(
                         .clip(RoundedCornerShape(16.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                 ) {
-                    val m = coverFor(a)
+                    val m = if (a.coverMsg != 0L) coverFor(a) else null
                     if (m != null) TdImage(tilePicture(m), m.mini, Modifier.fillMaxSize(), priority = 12)
-                    Box(Modifier.align(Alignment.BottomStart).padding(8.dp).border(2.dp, Color.White, CircleShape)) {
-                        MiniAvatar(a.title, a.info, 30.dp)
+                    if (a.coverMsg == 0L) {
+                        // Not indexed yet: the chat's own picture until the album is opened.
+                        Box(Modifier.align(Alignment.Center)) { MiniAvatar(a.title, a.info, 72.dp) }
+                    } else {
+                        Box(Modifier.align(Alignment.BottomStart).padding(8.dp).border(2.dp, Color.White, CircleShape)) {
+                            MiniAvatar(a.title, a.info, 30.dp)
+                        }
                     }
                 }
                 Text(
@@ -733,6 +779,72 @@ fun AlbumsContent(
         }
         item(key = "footer", span = { GridItemSpan(maxLineSpan) }) { footer() }
     }
+}
+
+/**
+ * Every chat for the chooser: Saved Messages first, then your chat list in Telegram's order, then the
+ * Archive, then chats you have left that still have photos in the index. Hidden chats stay out.
+ */
+fun chooserPicks(
+    listed: List<ChatInfo>,
+    savedId: Long?,
+    indexed: List<AlbumRow>,
+    counts: Map<Long, ChatCount>,
+    hidden: Set<Long>,
+    titleOf: (Long) -> String,
+    infoOf: (Long) -> ChatInfo?,
+): List<ChatPick> {
+    val idx = indexed.associateBy { it.chatId }
+    val ordered = listed.sortedWith(
+        compareByDescending<ChatInfo> { it.id == savedId }
+            .thenBy { it.order == 0L }
+            .thenByDescending { if (it.order != 0L) it.order else it.archiveOrder },
+    )
+    val out = ArrayList<ChatPick>(ordered.size + indexed.size)
+    val seen = HashSet<Long>()
+    for (c in ordered) {
+        if (c.id in hidden || !seen.add(c.id)) continue
+        val (p, v) = BestCount.of(idx[c.id], counts[c.id])
+        out += ChatPick(
+            c.id, titleOf(c.id), c, p, v,
+            known = !BestCount.unknown(idx[c.id], counts[c.id]),
+            archived = c.order == 0L && c.archiveOrder != 0L && c.id != savedId,
+            failed = BestCount.failed(idx[c.id], counts[c.id]),
+        )
+    }
+    for (a in indexed) {
+        if (a.chatId in hidden || !seen.add(a.chatId)) continue
+        out += ChatPick(a.chatId, titleOf(a.chatId), infoOf(a.chatId), a.photos, a.videos)
+    }
+    return out
+}
+
+/** Albums: the chats in the index, plus chats Telegram says have photos or videos not indexed yet. */
+fun allAlbums(
+    indexed: List<AlbumRow>,
+    listed: List<ChatInfo>,
+    counts: Map<Long, ChatCount>,
+    hidden: Set<Long>,
+    titleOf: (Long) -> String,
+    infoOf: (Long) -> ChatInfo?,
+): List<AlbumData> {
+    val out = ArrayList<AlbumData>(indexed.size + listed.size)
+    val seen = HashSet<Long>()
+    for (a in indexed) {
+        if (a.chatId in hidden || !seen.add(a.chatId)) continue
+        val (p, v) = BestCount.of(a, counts[a.chatId])
+        out += AlbumData(a.chatId, titleOf(a.chatId), infoOf(a.chatId), p, v, a.lastDate, a.coverChat, a.coverMsg)
+    }
+    for (c in listed) {
+        if (c.id in hidden || c.id in seen) continue
+        val n = counts[c.id] ?: continue
+        val p = n.photos.coerceAtLeast(0)
+        val v = n.videos.coerceAtLeast(0)
+        if (p + v == 0) continue
+        seen += c.id
+        out += AlbumData(c.id, titleOf(c.id), c, p, v, 0, c.id, 0L)
+    }
+    return out
 }
 
 /** Orders albums: 0 most recent, 1 most items, 2 by name. */
