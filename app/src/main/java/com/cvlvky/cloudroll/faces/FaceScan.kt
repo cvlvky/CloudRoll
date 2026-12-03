@@ -79,6 +79,15 @@ object FaceScan {
     @Volatile
     private var mobileThisTime = false
 
+    /** True while CloudRoll is on screen; looking pauses when it goes to the background. */
+    @Volatile
+    var inFront = false
+        private set
+
+    fun appInFront(front: Boolean) {
+        inFront = front
+    }
+
     fun init(context: Context) {
         appContext = context.applicationContext
         FaceDb.init(appContext)
@@ -185,6 +194,7 @@ object FaceScan {
 
     /** Why not to look now, or null. */
     private fun reasonToWait(): String? = when {
+        !inFront -> "Paused while CloudRoll is closed"
         Tg.client == null -> "Waiting for Telegram"
         batteryLow() -> "Paused while the battery is low"
         metered() && !Prefs.faceMobile.value && !mobileThisTime -> "Waiting for Wi-Fi"
@@ -245,10 +255,13 @@ object FaceScan {
                     val seen = FaceDb.scannedOf(page.map { it.first to it.second })
                     page.filter { (it.first to it.second) !in seen }
                 }
-                for ((chat, msg, date) in todo) {
+                var changed = false
+                for ((k, item) in todo.withIndex()) {
+                    val (chat, msg, date) = item
                     if (!currentCoroutineContext().isActive || reasonToWait() != null) break
-                    _state.value = State(true, looked + (todo.indexOf(Triple(chat, msg, date))), total, faces, null)
+                    _state.value = State(true, looked + k, total, faces, null)
                     try {
+                        changed = true
                         if (look(engine, centres, chat, msg, date)) sinceMerge++
                         // A short rest between photos keeps the app smooth while it works.
                         delay(120)
@@ -264,7 +277,7 @@ object FaceScan {
                     centres = mergePass(centres)
                     sinceMerge = 0
                 }
-                bump()
+                if (changed) bump()
             }
         } finally {
             withContext(kotlinx.coroutines.NonCancellable) { engine.close() }
@@ -288,9 +301,10 @@ object FaceScan {
         }
         val file = size.photo
         val hadIt = file.local.isDownloadingCompleted
-        // Lowest priority: what you look at in the app downloads first.
-        val path = Tg.localPath(file, priority = 1) ?: return false
         try {
+            // Lowest priority: what you look at in the app downloads first. A photo that doesn't
+            // arrive in two minutes is tried again on a later pass.
+            val path = withTimeoutOrNull(120_000) { Tg.localPath(file, priority = 1) } ?: return false
             val bitmap = withContext(Dispatchers.IO) { decode(path, 1280) }
             if (bitmap == null) {
                 withContext(Dispatchers.IO) { FaceDb.savePhoto(chat, msg, date, emptyList()) }
@@ -301,8 +315,11 @@ object FaceScan {
             } finally {
                 bitmap.recycle()
             }
-            withContext(Dispatchers.IO) { savePeople(centres, chat, msg, date, found) }
-            found.forEach { it.picture.recycle() }
+            try {
+                withContext(Dispatchers.IO) { savePeople(centres, chat, msg, date, found) }
+            } finally {
+                found.forEach { it.picture.recycle() }
+            }
             return found.isNotEmpty()
         } finally {
             // Downloaded only to look for faces: Telegram's cache doesn't keep it.

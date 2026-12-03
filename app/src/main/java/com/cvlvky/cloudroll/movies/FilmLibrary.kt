@@ -65,9 +65,23 @@ object FilmLibrary {
             }
         }
 
+    /**
+     * A phone or app file name ("VID_20231012_1830.mp4", "video.mp4", "1.mp4") says nothing about the
+     * film, so it is dropped and the caption after it is read instead. A year alone ("2018.mkv") stays:
+     * a film can be called that.
+     */
+    private val cameraName = Regex(
+        "^(?:(?:vid|video|videoplayback|mov|pxl|img|screen[-_ ]?record(?:ing|er)?|whatsapp[-_ ]video|telegram[-_ ]video)" +
+            "[-_ ]?[\\d_ .-]*(?:(?:wa\\d+|at)[\\d_ .-]*)?|(?!(?:19|20)\\d\\d\\.)[\\d_ .-]+)\\.(?:mp4|mkv|mov|3gp|webm|avi|m4v)(?=\\s|$)\\s*",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** The index's text for a video (file name, then caption) without a meaningless file name. */
+    fun cleanText(text: String): String = text.replaceFirst(cameraName, "")
+
     fun build(rows: List<FilmRow>): Pair<List<Film>, List<Show>> {
         data class Parsed(val row: FilmRow, val p: ParsedName)
-        val parsed = rows.mapNotNull { r -> TitleParser.parse(r.text)?.let { Parsed(r, it) } }
+        val parsed = rows.mapNotNull { r -> TitleParser.parse(cleanText(r.text))?.let { Parsed(r, it) } }
 
         // Films: grouped by title; copies without a year join the year most copies have.
         val films = ArrayList<Film>()

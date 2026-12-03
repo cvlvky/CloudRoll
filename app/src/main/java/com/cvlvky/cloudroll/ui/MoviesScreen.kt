@@ -31,9 +31,9 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -71,6 +71,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cvlvky.cloudroll.data.Prefs
@@ -172,7 +173,7 @@ fun MoviesScreen() {
             actions = {
                 if (searching) {
                     // Not in the list? Telegram's own search over every chat.
-                    IconButton(onClick = { if (query.isNotBlank()) Nav.go(Screen.TgSearch(query.trim())) }) { Icon(Icons.Filled.Send, "Search all of Telegram") }
+                    IconButton(onClick = { if (query.isNotBlank()) Nav.go(Screen.TgSearch(query.trim())) }) { Icon(Icons.Filled.TravelExplore, "Search all of Telegram") }
                     IconButton(onClick = {
                         searching = false
                         query = ""
@@ -209,12 +210,13 @@ fun MoviesScreen() {
                         Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp, start = 4.dp))
                     }
                     if (!hasKey) GalleryNote("Posters, ratings and details need a free TMDB key.", "Add key") { Nav.go(Screen.Settings) }
-                    if (query.isBlank()) ContinueWatchingShelf(refresh)
+                    // The grid already has its own side space.
+                    if (query.isBlank()) ContinueWatchingShelf(refresh, inset = 4.dp)
                 }
             },
             empty = {
                 if (query.isNotBlank()) {
-                    EmptyState(Icons.Filled.Movie, "Not in your chats", "Nothing here matches. Tap the arrow at the top to search all of Telegram.")
+                    EmptyState(Icons.Filled.Movie, "Not in your chats", "Nothing here matches. Tap the globe at the top to search all of Telegram.")
                 } else {
                     EmptyState(
                         if (series) Icons.Filled.Tv else Icons.Filled.Movie,
@@ -231,11 +233,11 @@ fun MoviesScreen() {
 
 /** A row heading and a horizontal list. */
 @Composable
-fun Shelf(title: String, subtitle: String? = null, content: @Composable () -> Unit) {
+fun Shelf(title: String, subtitle: String? = null, inset: Dp = 16.dp, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 14.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 16.dp))
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = inset))
         if (subtitle != null) {
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = inset))
         }
         Box(Modifier.padding(top = 8.dp)) { content() }
     }
@@ -294,14 +296,14 @@ fun PosterCard(
 }
 
 @Composable
-private fun ContinueWatchingShelf(refresh: Int) {
+private fun ContinueWatchingShelf(refresh: Int, inset: Dp = 16.dp) {
     var list by remember { mutableStateOf<List<Resume>?>(null) }
     val depth = Nav.stack.size
     LaunchedEffect(refresh, depth) { if (depth == 0) list = TgMovies.continueWatching() }
     val items = list
     if (items.isNullOrEmpty()) return
-    Shelf("Continue watching") {
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Shelf("Continue watching", inset = inset) {
+        LazyRow(contentPadding = PaddingValues(horizontal = inset), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(items, key = { it.position.key }) { r ->
                 Column(Modifier.width(168.dp).clickable { openViewer(listOf(r.media), 0) }) {
                     Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp))) {

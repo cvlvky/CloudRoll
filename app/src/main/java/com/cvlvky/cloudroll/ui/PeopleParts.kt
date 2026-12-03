@@ -51,6 +51,7 @@ import coil3.request.crossfade
 import com.cvlvky.cloudroll.faces.FaceScan
 import com.cvlvky.cloudroll.gallery.GalleryWords
 import java.io.File
+import java.util.Locale
 
 /** A person on the People tab: their picture (a saved face), name and how many photos. */
 data class PersonCard(val id: Long, val name: String, val photos: Int, val cover: File?, val hidden: Boolean = false)
@@ -105,7 +106,7 @@ fun PeopleStatus(state: FaceScan.State, enabled: Boolean, people: Int, onTurnOn:
                     }
                     Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     val line = buildList {
-                        if (state.total > 0) add("${"%,d".format(state.looked)} of ${GalleryWords.count(state.total, "photo", "photos")}")
+                        if (state.total > 0) add("${String.format(Locale.US, "%,d", state.looked)} of ${GalleryWords.count(state.total, "photo", "photos")}")
                         if (people > 0) add(GalleryWords.count(people, "person", "people"))
                     }.joinToString(" · ")
                     if (line.isNotBlank()) {

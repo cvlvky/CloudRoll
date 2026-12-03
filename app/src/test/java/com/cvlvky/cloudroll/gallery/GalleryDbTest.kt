@@ -164,4 +164,38 @@ class GalleryDbTest {
         assertFalse(GalleryDb.stream(IndexSync.MEDIA).done)
         assertEquals(0, GalleryDb.total())
     }
+
+    @Test
+    fun photosForPeopleNewestFirstAfterTheCursor() {
+        val all = GalleryDb.photosBefore(listOf(1L, 3L), Int.MAX_VALUE, Long.MAX_VALUE, 10)
+        assertEquals(listOf(31L, 10L, 30L), all.map { it.second })
+        val next = GalleryDb.photosBefore(listOf(1L, 3L), all[0].third, all[0].second, 10)
+        assertEquals(listOf(10L, 30L), next.map { it.second })
+        assertEquals(3, GalleryDb.photoCount(listOf(1L, 3L)))
+        // Image files are not looked at for faces; no chats means nothing.
+        assertEquals(0, GalleryDb.photoCount(listOf(2L)))
+        assertEquals(0, GalleryDb.photoCount(emptyList()))
+        assertTrue(GalleryDb.photosBefore(emptyList(), Int.MAX_VALUE, Long.MAX_VALUE, 10).isEmpty())
+    }
+
+    @Test
+    fun longVideosForMovies() {
+        val rows = GalleryDb.longVideos(hidden = emptySet())
+        assertEquals(listOf(21L), rows.map { it.msgId })
+        assertEquals("sample.film.mkv", rows[0].text)
+        assertEquals(7200, rows[0].duration)
+        assertTrue(GalleryDb.longVideos(hidden = setOf(2L)).isEmpty())
+    }
+
+    @Test
+    fun songAndVideoCountsPerChat() {
+        GalleryDb.saveKindCount("audio", 5, KindCount(12, 1_000))
+        GalleryDb.saveKindCount("video", 5, KindCount(3, 1_000))
+        GalleryDb.saveKindCount("audio", 6, KindCount(-1, 2_000))
+        GalleryDb.saveKindCount("audio", 6, KindCount(4, 3_000))
+        assertEquals(mapOf(5L to KindCount(12, 1_000), 6L to KindCount(4, 3_000)), GalleryDb.kindCounts("audio"))
+        assertEquals(mapOf(5L to KindCount(3, 1_000)), GalleryDb.kindCounts("video"))
+        GalleryDb.clear()
+        assertTrue(GalleryDb.kindCounts("audio").isEmpty())
+    }
 }

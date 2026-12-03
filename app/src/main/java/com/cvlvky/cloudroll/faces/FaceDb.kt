@@ -190,13 +190,16 @@ object FaceDb {
     fun coverQuality(id: Long): Float =
         db.rawQuery("SELECT cover_quality FROM people WHERE id = ?", arrayOf(id.toString())).use { c -> if (c.moveToFirst()) c.getFloat(0) else 0f }
 
-    /** People in at least [minPhotos] photos, named ones first, then the ones in most photos. */
+    /**
+     * People in at least [minPhotos] photos, named ones first, then the ones in most photos. The
+     * number is written into the query: SQLite would compare a bound "2" as text, and never match.
+     */
     fun people(minPhotos: Int = 2, includeHidden: Boolean = true): List<Person> {
         val out = ArrayList<Person>()
         db.rawQuery(
             "SELECT p.id, p.name, p.hidden, COUNT(DISTINCT f.chat_id || ':' || f.msg_id) AS n, p.cover FROM people p " +
-                "JOIN faces f ON f.person = p.id GROUP BY p.id HAVING n >= ? ORDER BY (p.name = '') ASC, n DESC, p.id ASC",
-            arrayOf(minPhotos.toString()),
+                "JOIN faces f ON f.person = p.id GROUP BY p.id HAVING n >= $minPhotos ORDER BY (p.name = '') ASC, n DESC, p.id ASC",
+            null,
         ).use { c ->
             while (c.moveToNext()) {
                 val p = Person(c.getLong(0), c.getString(1), c.getInt(2) != 0, c.getInt(3), c.getLong(4))

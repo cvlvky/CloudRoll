@@ -153,27 +153,28 @@ fun VideoSongsScreen() {
             },
         )
         if (chosen.isEmpty()) {
-            EmptyState(
-                Icons.Filled.MusicVideo,
-                "Pick your video song chats",
-                "Choose the groups and channels where you get video songs. Their videos show up here, newest first, and play one after another.",
-                action = "Choose chats",
-            ) { choosing = true }
+            VideoSongsPick { choosing = true }
         } else {
             Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = true,
-                    onClick = { choosing = true },
-                    label = { Text(chosenLabel(chosen, "Choose chats"), maxLines = 1) },
-                    leadingIcon = { Icon(Icons.Filled.Groups, null, Modifier.size(18.dp)) },
-                    trailingIcon = { Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(18.dp)) },
-                )
+                ChatsChip(chosenLabel(chosen, "Choose chats"), selected = true) { choosing = true }
             }
             val feed = remember(chosen, query) { ChatFeeds.of(chosen, listOf(MediaFilter.VIDEOS, MediaFilter.FILES), query, VideoSongWords::isVideoSong) }
             VideoSongList(feed, query.isNotBlank())
         }
     }
     if (choosing) KindChooserSheet(Prefs.videoSongChats, KindCounts.videos, ChooserWords.VideoSongs) { choosing = false }
+}
+
+/** Before any chat is ticked: what the tab is for, and the button to pick chats. */
+@Composable
+fun VideoSongsPick(onChoose: () -> Unit) {
+    EmptyState(
+        Icons.Filled.MusicVideo,
+        "Pick your video song chats",
+        "Choose the groups and channels where you get video songs. Their videos show up here, newest first, and play one after another.",
+        action = "Choose chats",
+        onAction = onChoose,
+    )
 }
 
 @Composable
@@ -184,18 +185,48 @@ private fun VideoSongList(feed: Feed, searched: Boolean, state: LazyListState = 
             if (last >= state.layoutInfo.totalItemsCount - 6) feed.loadMore()
         }
     }
+    VideoSongListContent(
+        items = feed.items,
+        chatTitle = Tg::chatTitle,
+        onPlay = { list, at -> openViewer(list, at, playAll = true) },
+        state = state,
+    ) {
+        when {
+            feed.loading -> Loading()
+            feed.error != null -> EmptyState(Icons.Filled.Refresh, "Couldn't load", feed.error.orEmpty(), action = "Try again") { feed.loadMore() }
+            feed.done && feed.items.isEmpty() -> EmptyState(
+                Icons.Filled.MusicVideo,
+                if (searched) "Nothing matches" else "No videos in these chats",
+                if (searched) "Try another word from the song's name." else "The chats you ticked have no videos yet. Tap the chats chip to pick others.",
+            )
+        }
+    }
+}
+
+/**
+ * The list itself: Play all and Shuffle, then one card per video. [onPlay] gets the list to play
+ * and where to start; [end] shows below the last card (loading, an error, or nothing found).
+ */
+@Composable
+fun VideoSongListContent(
+    items: List<TgMedia>,
+    chatTitle: (Long) -> String,
+    onPlay: (List<TgMedia>, Int) -> Unit,
+    state: LazyListState = rememberLazyListState(),
+    end: @Composable () -> Unit = {},
+) {
     LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 24.dp)) {
-        if (feed.items.isNotEmpty()) {
+        if (items.isNotEmpty()) {
             item(key = "play") {
                 Row(Modifier.padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = { openViewer(feed.items.toList(), 0, playAll = true) }) {
+                    FilledTonalButton(onClick = { onPlay(items.toList(), 0) }) {
                         Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Play all")
                     }
                     OutlinedButton(onClick = {
-                        val list = feed.items.toList()
-                        if (list.isNotEmpty()) openViewer(VideoSongWords.shuffledFrom(list, (list.indices).random()), 0, playAll = true)
+                        val list = items.toList()
+                        if (list.isNotEmpty()) onPlay(VideoSongWords.shuffledFrom(list, list.indices.random()), 0)
                     }) {
                         Icon(Icons.Filled.Shuffle, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -204,27 +235,17 @@ private fun VideoSongList(feed: Feed, searched: Boolean, state: LazyListState = 
                 }
             }
         }
-        itemsIndexed(feed.items, key = { _, m -> m.key }) { i, m ->
-            VideoSongCard(m, Modifier.animateItem()) { openViewer(feed.items.toList(), i, playAll = true) }
+        itemsIndexed(items, key = { _, m -> m.key }) { i, m ->
+            VideoSongCard(m, chatTitle(m.chatId), Modifier.animateItem()) { onPlay(items.toList(), i) }
         }
-        item(key = "end") {
-            when {
-                feed.loading -> Loading()
-                feed.error != null -> EmptyState(Icons.Filled.Refresh, "Couldn't load", feed.error.orEmpty(), action = "Try again") { feed.loadMore() }
-                feed.done && feed.items.isEmpty() -> EmptyState(
-                    Icons.Filled.MusicVideo,
-                    if (searched) "Nothing matches" else "No videos in these chats",
-                    if (searched) "Try another word from the song's name." else "The chats you ticked have no videos yet. Tap the chats chip to pick others.",
-                )
-            }
-        }
+        item(key = "end") { end() }
     }
 }
 
 /** One video song: a wide picture with its length, the song's name and where it came from. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun VideoSongCard(m: TgMedia, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun VideoSongCard(m: TgMedia, chat: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
@@ -272,7 +293,7 @@ fun VideoSongCard(m: TgMedia, modifier: Modifier = Modifier, onClick: () -> Unit
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    VideoSongWords.line(Tg.chatTitle(m.chatId), Fmt.day(m.date), 0) + " · " + Fmt.size(m.size),
+                    VideoSongWords.line(chat, Fmt.day(m.date), 0) + " · " + Fmt.size(m.size),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -289,7 +310,7 @@ fun VideoSongCard(m: TgMedia, modifier: Modifier = Modifier, onClick: () -> Unit
                         enabled = m.canSave,
                         onClick = {
                             menu = false
-                            SaveEngine.enqueue(ctx, listOf(m), Tg.chatTitle(m.chatId))
+                            SaveEngine.enqueue(ctx, listOf(m), chat)
                             toast(ctx, "Saving to your phone")
                         },
                     )

@@ -137,13 +137,7 @@ fun MusicScreen() {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // Which chats the songs come from: every chat, or the groups and channels you tick.
-            FilterChip(
-                selected = chosen.isNotEmpty(),
-                onClick = { choosing = true },
-                label = { Text(chosenLabel(chosen, "All chats"), maxLines = 1) },
-                leadingIcon = { Icon(Icons.Filled.Groups, null, Modifier.size(18.dp)) },
-                trailingIcon = { Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(18.dp)) },
-            )
+            ChatsChip(chosenLabel(chosen, "All chats"), chosen.isNotEmpty()) { choosing = true }
             MusicView.entries.forEach { v ->
                 FilterChip(selected = v == view, onClick = { viewName = v.name }, label = { Text(v.label) })
             }

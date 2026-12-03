@@ -13,6 +13,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -118,7 +119,7 @@ object TgMovies {
     }
 
     fun parsedOf(m: TgMedia): ParsedName? =
-        TitleParser.parse(m.fileName) ?: TitleParser.parse(m.caption)
+        TitleParser.parse(FilmLibrary.cleanText(m.fileName)) ?: TitleParser.parse(m.caption)
 
     /**
      * Builds the library from the gallery index (videos over 40 minutes in every chat, group and
@@ -160,6 +161,8 @@ object TgMovies {
         } catch (e: Exception) {
             android.util.Log.w("TgMovies", "Library failed", e)
         } finally {
+            // Stopped part way: don't leave "Finding posters" on screen.
+            library.update { if (it.checked < it.toCheck) it.copy(checked = it.toCheck) else it }
             mutex.unlock()
         }
     }

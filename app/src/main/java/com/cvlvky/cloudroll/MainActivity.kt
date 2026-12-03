@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import com.cvlvky.cloudroll.data.Prefs
+import com.cvlvky.cloudroll.faces.FaceScan
 import com.cvlvky.cloudroll.player.ActiveVideo
 import com.cvlvky.cloudroll.player.Music
 import com.cvlvky.cloudroll.tg.Auth
@@ -112,6 +113,7 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         Tg.tellNetworkType()
+        FaceScan.appInFront(true)
         // Locks again after a minute away.
         if (Prefs.appLock.value && leftAt > 0 && SystemClock.elapsedRealtime() - leftAt > 60_000) {
             locked.value = true
@@ -122,6 +124,7 @@ class MainActivity : FragmentActivity() {
     override fun onStop() {
         super.onStop()
         leftAt = SystemClock.elapsedRealtime()
+        FaceScan.appInFront(false)
     }
 
     private fun askForNotifications() {

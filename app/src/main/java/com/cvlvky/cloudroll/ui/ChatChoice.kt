@@ -1,13 +1,24 @@
 package com.cvlvky.cloudroll.ui
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import com.cvlvky.cloudroll.data.Pref
 import com.cvlvky.cloudroll.data.Prefs
 import com.cvlvky.cloudroll.gallery.KindCounts
@@ -50,6 +61,18 @@ fun KindChooserSheet(pref: Pref<Set<String>>, counts: KindCounts, words: Chooser
             words = words,
         )
     }
+}
+
+/** The chip that opens a chats chooser, on Music and Video songs. */
+@Composable
+fun ChatsChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp)) },
+        leadingIcon = { Icon(Icons.Filled.Groups, null, Modifier.size(18.dp)) },
+        trailingIcon = { Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(18.dp)) },
+    )
 }
 
 /** What a chip that opens a chooser says: "All chats", the one chat's name, or "3 chats". */
