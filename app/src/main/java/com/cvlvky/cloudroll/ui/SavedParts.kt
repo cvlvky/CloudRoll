@@ -136,21 +136,36 @@ fun SavedStorageCard(totals: List<CategoryTotal>, onOpen: (Category) -> Unit) {
                     Box(Modifier.weight(weights[i]).fillMaxSize().background(categoryColor(t.category)))
                 }
             }
-            LazyRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                items(totals, key = { it.category.name }) { t ->
-                    Row(Modifier.clickable { onOpen(t.category) }, verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(9.dp).clip(CircleShape).background(categoryColor(t.category)))
-                        Text(
-                            "${t.category.label} ${Fmt.size(t.size)}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 5.dp),
-                        )
+            // The key, three to a line so every kind shows.
+            Column(Modifier.padding(top = 8.dp)) {
+                for (line in totals.chunked(3)) {
+                    Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                        for (t in line) {
+                            Row(Modifier.weight(1f).clickable { onOpen(t.category) }, verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(9.dp).clip(CircleShape).background(categoryColor(t.category)))
+                                Text(
+                                    if (t.size > 0) "${t.category.label} ${Fmt.size(t.size)}" else t.category.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(start = 5.dp),
+                                )
+                            }
+                        }
+                        repeat(3 - line.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
         }
     }
+}
+
+/** "12 files · 3.4 MB", "1 file" (links have no size), or "Empty". */
+fun filesLine(count: Int, size: Long): String = when {
+    count == 0 -> "Empty"
+    size <= 0 -> SavedWords.count(count, "file", "files")
+    else -> "${SavedWords.count(count, "file", "files")} · ${Fmt.size(size)}"
 }
 
 /** A folder (or Unsorted, or the trash) as a card with its count and size. */
@@ -267,21 +282,21 @@ fun SavedHomeContent(
         item(key = "unsorted") {
             SavedFolderCard(
                 Icons.Filled.Inbox, "Unsorted",
-                "${SavedWords.count(home.unsortedCount, "file", "files")} · ${Fmt.size(home.unsortedSize)}",
+                filesLine(home.unsortedCount, home.unsortedSize),
                 primary, onClick = { onOpen(SavedPlace(SavedPlace.Kind.UNSORTED, title = "Unsorted")) },
             )
         }
         items(home.folders.size, key = { "f" + home.folders[it].id }) { i ->
             val f = home.folders[i]
             SavedFolderCard(
-                Icons.Filled.Folder, f.name, "${SavedWords.count(f.count, "file", "files")} · ${Fmt.size(f.size)}", Color(0xFFF2A23A),
+                Icons.Filled.Folder, f.name, filesLine(f.count, f.size), Color(0xFFF2A23A),
                 onClick = { onOpen(SavedPlace(SavedPlace.Kind.FOLDER, f.id, title = f.name)) },
                 onLongClick = { onFolderMenu(f) },
             )
         }
         item(key = "trash") {
             SavedFolderCard(
-                Icons.Filled.Delete, "Trash", SavedWords.count(home.trashCount, "file", "files"), MaterialTheme.colorScheme.error,
+                Icons.Filled.Delete, "Trash", filesLine(home.trashCount, 0), MaterialTheme.colorScheme.error,
                 onClick = { onOpen(SavedPlace(SavedPlace.Kind.TRASH, Folders.TRASH, title = "Trash")) },
             )
         }
@@ -291,7 +306,7 @@ fun SavedHomeContent(
                 val t = home.totals[i]
                 SavedFolderCard(
                     categoryIcon(t.category), t.category.label,
-                    "${SavedWords.count(t.count, "file", "files")} · ${Fmt.size(t.size)}", categoryColor(t.category),
+                    filesLine(t.count, t.size), categoryColor(t.category),
                     onClick = { onOpen(SavedPlace.category(t.category)) },
                 )
             }
@@ -431,6 +446,8 @@ fun SavedListContent(
     onLongClick: (SavedItem) -> Unit,
     top: @Composable () -> Unit = {},
     groups: List<List<SavedItem>>? = null,
+    /** Added to a row's grey line, like "in Work". */
+    extra: (SavedItem) -> String? = { null },
     gridState: LazyGridState = rememberLazyGridState(),
     listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
 ) {
@@ -466,7 +483,7 @@ fun SavedListContent(
                 }
                 items(group, key = { "d${it.msgId}" }) { item ->
                     SavedItemRow(
-                        item, pictureFor(item), SavedWords.line(item, zone, today), selecting, item.msgId in selection,
+                        item, pictureFor(item), lineOf(item, zone, today, extra), selecting, item.msgId in selection,
                         { onClick(item) }, { onLongClick(item) },
                     )
                 }
@@ -474,12 +491,18 @@ fun SavedListContent(
         } else {
             items(items, key = { it.msgId }) { item ->
                 SavedItemRow(
-                    item, pictureFor(item), SavedWords.line(item, zone, today), selecting, item.msgId in selection,
+                    item, pictureFor(item), lineOf(item, zone, today, extra), selecting, item.msgId in selection,
                     { onClick(item) }, { onLongClick(item) },
                 )
             }
         }
     }
+}
+
+private fun lineOf(item: SavedItem, zone: ZoneId, today: LocalDate, extra: (SavedItem) -> String?): String {
+    val more = extra(item)
+    val line = SavedWords.line(item, zone, today)
+    return if (more.isNullOrBlank()) line else "$more · $line"
 }
 
 /** The "Move to" sheet: Unsorted, your folders, and a new folder. [current] is where they are now (or a mix). */

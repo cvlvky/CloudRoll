@@ -167,6 +167,7 @@ fun SavedScreen() {
         }
     }
     val d = data?.data ?: SavedData()
+    val folderNames = remember(d) { d.folders.associate { it.id to it.name } }
     val zone = remember { ZoneId.systemDefault() }
     val today = remember { LocalDate.now(zone) }
 
@@ -535,6 +536,10 @@ fun SavedScreen() {
                             groups = groups,
                             gridState = gridState,
                             listState = listState,
+                            extra = { i ->
+                                // Which folder a file is in, except inside that folder or the trash.
+                                if (place?.kind == SavedPlace.Kind.FOLDER || inTrash) null else d.placed[i.msgId]?.let { f -> folderNames[f]?.let { "in $it" } }
+                            },
                         )
                     }
                 }
