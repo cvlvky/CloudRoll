@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
@@ -33,6 +34,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
@@ -73,7 +75,7 @@ import kotlinx.coroutines.withContext
 /** Free unlimited backup of the phone's photos and videos to a private Telegram channel. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BackupScreen() {
+fun BackupScreen(asScreen: Boolean = false) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val state by BackupEngine.state.collectAsState()
@@ -115,7 +117,13 @@ fun BackupScreen() {
     val selected = remember(chosen, buckets) { if (access) LocalMedia.chosenBuckets(ctx, chosen) else emptySet() }
 
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(title = { Text("Backup") }, actions = { SettingsAction() })
+        TopAppBar(
+            navigationIcon = {
+                if (asScreen) IconButton(onClick = { Nav.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+            },
+            title = { Text("Backup") },
+            actions = { SettingsAction() },
+        )
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),

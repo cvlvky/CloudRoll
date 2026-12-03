@@ -1,41 +1,45 @@
 package com.cvlvky.cloudroll.ui
 
 import androidx.biometric.BiometricManager
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Forum
-import androidx.compose.material.icons.filled.CloudSync
-import androidx.compose.material.icons.filled.PhotoLibrary
-import com.cvlvky.cloudroll.data.Db
-import androidx.compose.material.icons.filled.PictureInPicture
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.MenuBook
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Brightness6
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Logout
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PictureInPicture
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -43,9 +47,6 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -60,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.cvlvky.cloudroll.BuildConfig
+import com.cvlvky.cloudroll.data.Db
 import com.cvlvky.cloudroll.data.Prefs
 import com.cvlvky.cloudroll.tg.Tg
 import com.cvlvky.cloudroll.transfer.SaveEngine
@@ -102,6 +104,10 @@ fun SettingsScreen() {
     val chatBadges by Prefs.chatBadges.flow.collectAsState()
     val galleryChats by Prefs.galleryChats.flow.collectAsState()
     var confirmRebuild by remember { mutableStateOf(false) }
+    val savedBackup by Prefs.savedBackup.flow.collectAsState()
+    val downloadWifi by Prefs.downloadWifiOnly.flow.collectAsState()
+    val joinParts by Prefs.joinParts.flow.collectAsState()
+    val backupOn by Prefs.backupEnabled.flow.collectAsState()
     LaunchedEffect(Unit) { cache = Tg.cacheSize() }
 
     Column(Modifier.fillMaxSize()) {
@@ -196,6 +202,22 @@ fun SettingsScreen() {
             SwitchRow(Icons.Filled.PictureInPicture, "Picture-in-picture", "Keep a video playing in a small window when you leave the app", pip) {
                 Prefs.pip.value = it
             }
+
+            SectionLabel("Saved and downloads")
+            ActionRow(
+                Icons.Filled.CloudUpload,
+                "Back up phone photos",
+                if (backupOn) "On: new photos and videos go to your private backup channel" else "Off. Copy your phone's photos and videos to Telegram",
+            ) { Nav.go(Screen.Backup) }
+            SwitchRow(
+                Icons.Filled.CloudSync,
+                "Keep Saved folders in Telegram",
+                "A small file in Saved Messages remembers your folders, so a new phone gets them back",
+                savedBackup,
+            ) { Prefs.savedBackup.value = it }
+            ActionRow(Icons.Filled.Download, "Download from links", "Paste t.me links, or the first and last link of a range") { Nav.go(Screen.Downloads) }
+            SwitchRow(Icons.Filled.Wifi, "Download links only on Wi-Fi", "Link downloads wait for Wi-Fi", downloadWifi) { Prefs.downloadWifiOnly.value = it }
+            SwitchRow(Icons.Filled.Description, "Join split files", "Film.mkv.001, .002… downloaded together become one file", joinParts) { Prefs.joinParts.value = it }
 
             SectionLabel("Privacy")
             val canLock = remember {
@@ -361,7 +383,16 @@ fun SettingsScreen() {
         AlertDialog(
             onDismissRequest = { confirmLogout = false },
             title = { Text("Sign out?") },
-            text = { Text("CloudRoll signs out of Telegram on this phone. Your backup channel and everything in Telegram stay as they are.") },
+            text = {
+                Text(
+                    "CloudRoll signs out of Telegram on this phone. Your backup channel and everything in Telegram stay as they are." +
+                        if (Prefs.savedBackup.value) {
+                            " Your Saved folders come back from their backup file when you sign in again."
+                        } else {
+                            " Your Saved folders are kept only on this phone and will be removed."
+                        },
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmLogout = false

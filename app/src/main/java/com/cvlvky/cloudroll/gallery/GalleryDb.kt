@@ -18,6 +18,11 @@ data class AlbumRow(val chatId: Long, val photos: Int, val videos: Int, val last
 
 data class IndexCounts(val photos: Int, val videos: Int, val oldest: Int)
 
+/** Photos and videos a chat has on Telegram, and when that was asked (milliseconds). */
+data class ChatCount(val photos: Int, val videos: Int, val checked: Long) {
+    val total get() = photos + videos
+}
+
 /**
  * The media index: one small row per photo and video in your chats, so the gallery opens at once,
  * sorts and filters on the phone, and only asks Telegram for what is new.
@@ -46,6 +51,11 @@ object GalleryDb {
 
             override fun onCreate(db: SQLiteDatabase) = create(db)
 
+            // Added after version 2 without a version change, so the index is not dropped for it.
+            override fun onOpen(db: SQLiteDatabase) {
+                if (!db.isReadOnly) db.execSQL(COUNTS_TABLE)
+            }
+
             // The index is only a copy of what Telegram has: any other version is dropped and rebuilt.
             override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = recreate(db)
 
@@ -55,10 +65,14 @@ object GalleryDb {
 
     private const val VERSION = 2
 
+    private const val COUNTS_TABLE =
+        "CREATE TABLE IF NOT EXISTS chat_counts (chat_id INTEGER PRIMARY KEY, photos INTEGER NOT NULL, videos INTEGER NOT NULL, checked INTEGER NOT NULL)"
+
     private fun recreate(db: SQLiteDatabase) {
         db.execSQL("DROP TABLE IF EXISTS media")
         db.execSQL("DROP TABLE IF EXISTS streams")
         db.execSQL("DROP TABLE IF EXISTS chats")
+        db.execSQL("DROP TABLE IF EXISTS chat_counts")
         create(db)
     }
 
@@ -139,7 +153,25 @@ object GalleryDb {
         db.execSQL("DELETE FROM media")
         db.execSQL("DELETE FROM streams")
         db.execSQL("DELETE FROM chats")
+        db.execSQL("DELETE FROM chat_counts")
         runCatching { db.execSQL("VACUUM") }
+    }
+
+    // ---- How many photos and videos each chat has on Telegram (for chats not indexed yet) ----
+
+    fun chatCounts(): Map<Long, ChatCount> {
+        val out = HashMap<Long, ChatCount>()
+        db.rawQuery("SELECT chat_id, photos, videos, checked FROM chat_counts", null).use { c ->
+            while (c.moveToNext()) out[c.getLong(0)] = ChatCount(c.getInt(1), c.getInt(2), c.getLong(3))
+        }
+        return out
+    }
+
+    fun saveChatCount(chatId: Long, count: ChatCount) {
+        db.execSQL(
+            "INSERT OR REPLACE INTO chat_counts (chat_id, photos, videos, checked) VALUES (?, ?, ?, ?)",
+            arrayOf<Any>(chatId, count.photos, count.videos, count.checked),
+        )
     }
 
     // ---- Reading ----
@@ -225,6 +257,11 @@ object GalleryDb {
     }
 
     // ---- Sync state ----
+
+    /** Forgets how far each pass got (not what it found), so the next pass starts from the newest. */
+    fun resetStreams() {
+        db.execSQL("DELETE FROM streams")
+    }
 
     fun stream(id: Int): StreamState =
         db.rawQuery("SELECT head, tail, done, scanned FROM streams WHERE id = ?", arrayOf(id.toString())).use { c ->

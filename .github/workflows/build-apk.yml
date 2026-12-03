@@ -150,6 +150,7 @@ jobs:
             mkdir -p /tmp/cilog/screenshots
             cp app/build/outputs/roborazzi/*.png /tmp/cilog/screenshots/
           fi
+          cp app/build/outputs/roborazzi/*.txt /tmp/cilog/ 2>/dev/null || true
           cd /tmp/cilog
           git init -q
           git checkout -q -b ci-log

@@ -10,6 +10,7 @@ import com.cvlvky.cloudroll.data.Db
 import com.cvlvky.cloudroll.data.Prefs
 import com.cvlvky.cloudroll.gallery.IndexSync
 import com.cvlvky.cloudroll.gallery.TileCache
+import com.cvlvky.cloudroll.saved.SavedSync
 import dev.g000sha256.tdl.TdlClient
 import dev.g000sha256.tdl.TdlResult
 import dev.g000sha256.tdl.dto.AuthenticationCodeType
@@ -34,6 +35,7 @@ import dev.g000sha256.tdl.dto.AuthorizationStateWaitPremiumPurchase
 import dev.g000sha256.tdl.dto.AuthorizationStateWaitRegistration
 import dev.g000sha256.tdl.dto.AuthorizationStateWaitTdlibParameters
 import dev.g000sha256.tdl.dto.Chat
+import dev.g000sha256.tdl.dto.ChatListArchive
 import dev.g000sha256.tdl.dto.ChatListMain
 import dev.g000sha256.tdl.dto.ChatPosition
 import dev.g000sha256.tdl.dto.ChatType
@@ -44,6 +46,7 @@ import dev.g000sha256.tdl.dto.ChatTypeSupergroup
 import dev.g000sha256.tdl.dto.ConnectionState
 import dev.g000sha256.tdl.dto.ConnectionStateReady
 import dev.g000sha256.tdl.dto.EmailAddressAuthenticationCode
+import dev.g000sha256.tdl.dto.File as TdFile
 import dev.g000sha256.tdl.dto.FileType
 import dev.g000sha256.tdl.dto.Minithumbnail
 import dev.g000sha256.tdl.dto.NetworkTypeMobile
@@ -67,7 +70,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import dev.g000sha256.tdl.dto.File as TdFile
 
 class TgError(val code: Int, override val message: String) : Exception(message)
 
@@ -107,6 +109,8 @@ data class ChatInfo(
     val order: Long,
     val isProtected: Boolean,
     val lastMessageId: Long,
+    /** Place in the Archive list; 0 when the chat is not archived. */
+    val archiveOrder: Long = 0L,
 )
 
 /** The result of one message sent by the backup: its new id, or why it failed. */
@@ -149,6 +153,7 @@ object Tg {
 
     @Volatile
     private var allChatsLoaded = false
+    private var archiveLoaded = false
 
     fun init(context: Context) {
         if (::appContext.isInitialized) return
@@ -156,6 +161,7 @@ object Tg {
         Prefs.init(appContext)
         Db.init(appContext)
         IndexSync.init(appContext)
+        SavedSync.init(appContext)
         start()
     }
 
@@ -213,6 +219,7 @@ object Tg {
             c.messageSendSucceededUpdates.collect { u ->
                 sendResults.emit(SendResult(u.oldMessageId, u.message.id, null))
                 IndexSync.onMessage(u.message)
+                SavedSync.onMessage(u.message)
             }
         }
         launch(start = CoroutineStart.UNDISPATCHED) {
@@ -223,10 +230,22 @@ object Tg {
         }
         // New and deleted photos and videos keep the gallery index current while the app is open.
         launch(start = CoroutineStart.UNDISPATCHED) {
-            c.newMessageUpdates.collect { u -> IndexSync.onMessage(u.message) }
+            c.newMessageUpdates.collect { u ->
+                IndexSync.onMessage(u.message)
+                SavedSync.onMessage(u.message)
+            }
         }
         launch(start = CoroutineStart.UNDISPATCHED) {
-            c.deleteMessagesUpdates.collect { u -> if (u.isPermanent && !u.fromCache) IndexSync.onDeleted(u.chatId, u.messageIds) }
+            c.deleteMessagesUpdates.collect { u ->
+                if (u.isPermanent && !u.fromCache) {
+                    IndexSync.onDeleted(u.chatId, u.messageIds)
+                    SavedSync.onDeleted(u.chatId, u.messageIds)
+                }
+            }
+        }
+        // An edited caption can add or remove #tags in the Saved tab.
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            c.messageContentUpdates.collect { u -> SavedSync.onChanged(u.chatId, u.messageId) }
         }
         // The first request wakes TDLib up; it answers with the sign-in state.
         c.setLogVerbosityLevel(newVerbosityLevel = 1)
@@ -265,7 +284,10 @@ object Tg {
                 // Who signed in comes first: the gallery index must belong to this account before
                 // anything can show it (another account's index is emptied here).
                 _me.value = c.getMe().orNull()
-                _me.value?.id?.let { IndexSync.signedIn(it) }
+                _me.value?.id?.let {
+                    IndexSync.signedIn(it)
+                    SavedSync.signedIn(it)
+                }
                 _auth.value = Auth.Ready
                 onReady(c)
             }
@@ -276,6 +298,7 @@ object Tg {
                 _chats.value = emptyMap()
                 _me.value = null
                 allChatsLoaded = false
+                archiveLoaded = false
             }
             else -> Unit
         }
@@ -404,7 +427,16 @@ object Tg {
         Db.clearSaved()
         IndexSync.forgetAccount()
         TileCache.clear()
-        scope.launch { c.logOut() }
+        // Files waiting to be saved or uploaded belong to the account signing out.
+        com.cvlvky.cloudroll.transfer.SaveEngine.cancel()
+        com.cvlvky.cloudroll.transfer.SaveEngine.clearResults()
+        com.cvlvky.cloudroll.saved.UploadEngine.cancel()
+        scope.launch {
+            // Folder changes from the last few seconds go to their backup file before signing out.
+            withTimeoutOrNull(20_000) { SavedSync.flushBackup() }
+            SavedSync.forgetAccount()
+            c.logOut()
+        }
     }
 
     // ---- Chats ----
@@ -419,6 +451,7 @@ object Tg {
 
     private fun putChat(chat: Chat) {
         val main = chat.positions.firstOrNull { it.list is ChatListMain }
+        val archive = chat.positions.firstOrNull { it.list is ChatListArchive }
         val info = ChatInfo(
             id = chat.id,
             title = chat.title,
@@ -429,6 +462,7 @@ object Tg {
             order = main?.order ?: 0L,
             isProtected = chat.hasProtectedContent,
             lastMessageId = chat.lastMessage?.id ?: 0L,
+            archiveOrder = archive?.order ?: 0L,
         )
         _chats.update { it + (chat.id to info) }
     }
@@ -441,8 +475,11 @@ object Tg {
     }
 
     private fun applyPosition(chatId: Long, position: ChatPosition) {
-        if (position.list !is ChatListMain) return
-        editChat(chatId) { it.copy(order = position.order) }
+        when (position.list) {
+            is ChatListMain -> editChat(chatId) { it.copy(order = position.order) }
+            is ChatListArchive -> editChat(chatId) { it.copy(archiveOrder = position.order) }
+            else -> Unit
+        }
     }
 
     fun chat(chatId: Long): ChatInfo? = _chats.value[chatId]
@@ -469,6 +506,23 @@ object Tg {
             }
         }
     }
+
+    /** Loads the archived chats too (for the gallery's chat chooser and Albums). */
+    suspend fun loadArchivedChats() {
+        loadAllChats()
+        if (archiveLoaded) return
+        val c = client ?: return
+        repeat(30) {
+            val r = c.loadChats(chatList = ChatListArchive(), limit = 100)
+            if (r is TdlResult.Failure) {
+                if (r.code == 404) archiveLoaded = true
+                return
+            }
+        }
+    }
+
+    /** Chats in your chat list or the Archive, plus Saved Messages. */
+    fun listedChats(): List<ChatInfo> = _chats.value.values.filter { it.order != 0L || it.archiveOrder != 0L || isSavedMessages(it) }
 
     // ---- Files ----
 

@@ -44,6 +44,16 @@ sealed interface Screen {
         override val key get() = "mediasearch:$query"
     }
 
+    /** Download from pasted Telegram links. */
+    data object Downloads : Screen {
+        override val key get() = "downloads"
+    }
+
+    /** Phone photo backup, opened from Saved or Settings. */
+    data object Backup : Screen {
+        override val key get() = "backup"
+    }
+
     /** Telegram videos matching some text (series, or a film TMDB does not know). */
     data class TgSearch(val query: String) : Screen {
         override val key get() = "tgsearch:$query"

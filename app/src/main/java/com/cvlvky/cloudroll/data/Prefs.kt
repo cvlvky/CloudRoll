@@ -96,9 +96,22 @@ object Prefs {
     val galleryChats = strings("gallery_chats")
     val albumSort = int("album_sort", 0)
     val indexEverything = bool("index_everything", false)
+    /** The gallery index has walked again since archived chats were added to it. */
+    val indexWalkedArchive = bool("index_walked_archive", false)
     /** The Telegram user the gallery index was built for; 0 before the first build. */
     val indexOwner = long("index_owner", 0L)
     val starred = strings("starred")
+
+    // Saved tab
+    val savedSort = int("saved_sort", 0)
+    val savedGrid = bool("saved_grid", false)
+    /** Keeps the Saved tab's folders as a small file in Saved Messages, to restore them on a new phone. */
+    val savedBackup = bool("saved_backup", true)
+    /** Downloads from links wait for Wi-Fi. */
+    val downloadWifiOnly = bool("download_wifi_only", false)
+    /** Split files (name.001, name.002…) are joined into one file when downloaded together. */
+    val joinParts = bool("join_parts", true)
+
     val resumeVideos = bool("resume_videos", true)
     val pip = bool("pip", true)
 
