@@ -65,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cvlvky.cloudroll.data.Prefs
 import com.cvlvky.cloudroll.gallery.AlbumRow
+import com.cvlvky.cloudroll.gallery.ChatCounts
 import com.cvlvky.cloudroll.gallery.GType
 import com.cvlvky.cloudroll.gallery.GalleryDb
 import com.cvlvky.cloudroll.gallery.GalleryQuery
@@ -80,6 +81,7 @@ import com.cvlvky.cloudroll.tg.TgMedia
 import com.cvlvky.cloudroll.transfer.SaveEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -394,10 +396,13 @@ fun GalleryScreen() {
     val selection = remember { mutableStateListOf<String>() }
     var rowsShown by remember { mutableStateOf(RowSet.EMPTY) }
     val albums = rememberAlbums(hidden)
+    val counts by ChatCounts.counts.collectAsState()
     LaunchedEffect(Unit) {
         IndexSync.start()
-        Tg.loadAllChats()
+        Tg.loadArchivedChats()
     }
+    // Ticked chats are indexed in full, so the gallery shows all of their photos and videos.
+    LaunchedEffect(chosen) { if (chosen.isNotEmpty()) IndexSync.completeChats(chosen) }
 
     BackHandler(enabled = selection.isNotEmpty() || searching || chatFilter != null) {
         when {
@@ -566,11 +571,13 @@ fun GalleryScreen() {
             }
             GalleryTab.ALBUMS -> {
                 val albumSort by Prefs.albumSort.flow.collectAsState()
-                val data = remember(albums, chats, albumSort) {
-                    sortAlbums(
-                        albums.map { AlbumData(it.chatId, Tg.chatTitle(it.chatId), chats[it.chatId], it.photos, it.videos, it.lastDate, it.coverChat, it.coverMsg) },
-                        albumSort,
-                    )
+                val data = remember(albums, chats, albumSort, counts, hidden) {
+                    sortAlbums(allAlbums(albums, Tg.listedChats(), counts, hidden, Tg::chatTitle) { chats[it] }, albumSort)
+                }
+                // Every chat becomes an album: Telegram is asked how many photos and videos each one has.
+                LaunchedEffect(chats.size) {
+                    delay(600)
+                    ChatCounts.want(Tg.listedChats().sortedByDescending { maxOf(it.order, it.archiveOrder) }.map { it.id })
                 }
                 val state = rememberLazyGridState()
                 LaunchedEffect(data, state) {
@@ -579,7 +586,7 @@ fun GalleryScreen() {
                         .collectLatest { (a, b) ->
                             val from = (a - 10).coerceAtLeast(0)
                             val to = (b + 24).coerceAtMost(data.size)
-                            if (from < to) TileCache.ensureKeys(data.subList(from, to).map { it.coverChat to it.coverMsg })
+                            if (from < to) TileCache.ensureKeys(data.subList(from, to).filter { it.coverMsg != 0L }.map { it.coverChat to it.coverMsg })
                         }
                 }
                 if (data.isEmpty()) {
@@ -613,9 +620,8 @@ fun GalleryScreen() {
         }
     }
     if (showChooser) {
-        val picks = remember(albums, chats) {
-            albums.map { ChatPick(it.chatId, Tg.chatTitle(it.chatId), chats[it.chatId], it.photos, it.videos) }
-                .sortedBy { it.title.lowercase() }
+        val picks = remember(albums, chats, counts, hidden) {
+            chooserPicks(Tg.listedChats(), Tg.me.value?.id, albums, counts, hidden, Tg::chatTitle) { chats[it] }
         }
         ModalBottomSheet(onDismissRequest = { showChooser = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             ChatChooserContent(
@@ -627,6 +633,7 @@ fun GalleryScreen() {
                     Prefs.galleryChats.value = now
                     chatFilter = null
                 },
+                onVisible = { ids -> ChatCounts.want(ids, first = true) },
                 onShowAll = {
                     Prefs.galleryChats.value = emptySet()
                     chatFilter = null

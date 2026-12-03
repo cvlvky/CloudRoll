@@ -211,12 +211,14 @@ class GalleryScreenshots {
 
     private fun chooser(dark: Boolean) = shot(if (dark) "gallery_chooser_dark" else "gallery_chooser_light", dark) {
         val picks = listOf(
+            ChatPick(4, "Saved Messages", null, 1, 0),
             ChatPick(1, "Family trip", null, 1_240, 85),
             ChatPick(2, "Movie posters and trailers from the weekend channel", null, 8_412, 960),
+            ChatPick(7, "Project updates", null, 0, 0, known = false),
             ChatPick(3, "Recipes", null, 0, 23),
-            ChatPick(4, "Saved Messages", null, 1, 0),
+            ChatPick(8, "Book club", null, 0, 0),
             ChatPick(5, "Site photos", null, 3_015, 0),
-            ChatPick(6, "Weekend cricket", null, 77, 12),
+            ChatPick(6, "Weekend cricket", null, 77, 12, archived = true),
         )
         Column {
             Spacer(Modifier.height(120.dp))

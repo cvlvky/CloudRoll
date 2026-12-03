@@ -13,6 +13,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.cvlvky.cloudroll.R
 import com.cvlvky.cloudroll.backup.BackupEngine
+import com.cvlvky.cloudroll.saved.UploadEngine
 import com.cvlvky.cloudroll.tg.Tg
 import com.cvlvky.cloudroll.util.Notify
 import kotlinx.coroutines.CoroutineScope
@@ -50,6 +51,10 @@ class TransferService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var backupJob: Job? = null
     private var saveJob: Job? = null
+    private var uploadJob: Job? = null
+
+    /** Which kinds of work ran since the service started, so the summary only tells about those. */
+    private val ran = java.util.Collections.synchronizedSet(HashSet<String>())
     private var notifyJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -59,22 +64,30 @@ class TransferService : Service() {
         if (intent?.action == ACTION_STOP) {
             BackupEngine.stop()
             SaveEngine.cancel()
+            UploadEngine.cancel()
             backupJob?.cancel()
             checkDone()
             return START_NOT_STICKY
         }
         Tg.init(applicationContext)
         if (intent?.getBooleanExtra(EXTRA_BACKUP, false) == true && backupJob?.isActive != true) {
+            ran += "backup"
             backupJob = scope.launch { BackupEngine.run(applicationContext, background = false) }
                 .also { it.invokeOnCompletion { checkDone() } }
         }
         if (saveJob?.isActive != true && SaveEngine.hasWork()) {
+            ran += "save"
             saveJob = scope.launch { SaveEngine.drain(applicationContext) }
+                .also { it.invokeOnCompletion { checkDone() } }
+        }
+        if (uploadJob?.isActive != true && UploadEngine.hasWork()) {
+            ran += "upload"
+            uploadJob = scope.launch { UploadEngine.drain(applicationContext) }
                 .also { it.invokeOnCompletion { checkDone() } }
         }
         if (notifyJob == null) {
             notifyJob = scope.launch {
-                combine(BackupEngine.state, SaveEngine.state) { b, s -> b to s }.conflate().collect { (b, s) ->
+                combine(BackupEngine.state, SaveEngine.state, UploadEngine.state) { b, s, u -> Triple(b, s, u) }.conflate().collect { (b, s, u) ->
                     val nm = getSystemService(NotificationManager::class.java)
                     when {
                         b.running && b.total > 0 -> nm?.notify(
@@ -85,6 +98,10 @@ class TransferService : Service() {
                         s.running && s.total > 0 -> nm?.notify(
                             ONGOING_ID,
                             build("Saving ${minOf(s.done + 1, s.total)} of ${s.total} to your phone", "${s.currentName} · ${s.currentPct}%", s.total, s.done),
+                        )
+                        u.running && u.total > 0 -> nm?.notify(
+                            ONGOING_ID,
+                            build("Uploading ${minOf(u.done + 1, u.total)} of ${u.total} to Saved Messages", "${u.currentName} · ${u.currentPct}%", u.total, u.done),
                         )
                     }
                     delay(800)
@@ -114,11 +131,18 @@ class TransferService : Service() {
 
     @Synchronized
     private fun checkDone() {
-        val busy = backupJob?.isActive == true || saveJob?.isActive == true || SaveEngine.hasWork()
+        val busy = backupJob?.isActive == true || saveJob?.isActive == true || SaveEngine.hasWork() ||
+            uploadJob?.isActive == true || UploadEngine.hasWork()
         if (busy) return
         val b = BackupEngine.state.value
         val s = SaveEngine.state.value
-        val summary = listOf(b.message, s.message).filter { it.isNotBlank() && it != "Starting" && it != "Getting ready…" }
+        val u = UploadEngine.state.value
+        val summary = listOfNotNull(
+            b.message.takeIf { "backup" in ran },
+            s.message.takeIf { "save" in ran },
+            u.message.takeIf { "upload" in ran },
+        ).filter { it.isNotBlank() && it != "Starting" && it != "Getting ready…" }
+        ran.clear()
         if (summary.isNotEmpty()) {
             val done = NotificationCompat.Builder(this, Notify.RESULTS)
                 .setSmallIcon(R.drawable.ic_stat_cloud)

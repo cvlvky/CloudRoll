@@ -12,14 +12,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Chat
-import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,10 +54,10 @@ private data class Tab(val label: String, val icon: ImageVector)
 
 private val tabs = listOf(
     Tab("Gallery", Icons.Filled.PhotoLibrary),
+    Tab("Saved", Icons.Filled.Bookmark),
     Tab("Movies", Icons.Filled.Movie),
     Tab("Chats", Icons.Filled.Chat),
     Tab("Music", Icons.Filled.LibraryMusic),
-    Tab("Backup", Icons.Filled.CloudUpload),
 )
 
 /** The signed-in app: the five tabs, with screens opened on top of them. */
@@ -89,6 +89,8 @@ fun MainApp() {
                         is Screen.TgSearch -> TgSearchScreen(top.query)
                         is Screen.Album -> AlbumScreen(top.chatId)
                         is Screen.MediaSearch -> MediaSearchScreen(top.query)
+                        Screen.Downloads -> DownloadsScreen()
+                        Screen.Backup -> BackupScreen(asScreen = true)
                     }
                 }
             }
@@ -121,10 +123,10 @@ private fun HomeTabs() {
             holder.SaveableStateProvider("tab$tab") {
                 when (tab) {
                     0 -> GalleryScreen()
-                    1 -> MoviesScreen()
-                    2 -> ChatsScreen()
-                    3 -> MusicScreen()
-                    else -> BackupScreen()
+                    1 -> SavedScreen()
+                    2 -> MoviesScreen()
+                    3 -> ChatsScreen()
+                    else -> MusicScreen()
                 }
             }
         }
