@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Movie
@@ -105,6 +106,7 @@ import com.cvlvky.cloudroll.gallery.GridLayout
 import com.cvlvky.cloudroll.gallery.Group
 import com.cvlvky.cloudroll.gallery.Header
 import com.cvlvky.cloudroll.gallery.IndexSync
+import com.cvlvky.cloudroll.gallery.KindCount
 import com.cvlvky.cloudroll.gallery.RowSet
 import com.cvlvky.cloudroll.gallery.Sort
 import com.cvlvky.cloudroll.tg.ChatInfo
@@ -126,6 +128,7 @@ import java.util.Locale
 enum class GalleryTab(val label: String, val icon: ImageVector) {
     PHOTOS("Photos", Icons.Filled.Photo),
     VIDEOS("Videos", Icons.Filled.VideoLibrary),
+    PEOPLE("People", Icons.Filled.Face),
     ALBUMS("Albums", Icons.Filled.PhotoAlbum),
     STARRED("Starred", Icons.Filled.Star),
 }
@@ -640,6 +643,7 @@ fun ChatChooserContent(
     onShowAll: () -> Unit,
     onDone: () -> Unit,
     onVisible: (List<Long>) -> Unit = {},
+    words: ChooserWords = ChooserWords.Gallery,
 ) {
     var query by remember { mutableStateOf("") }
     var withMedia by remember { mutableStateOf(false) }
@@ -657,9 +661,9 @@ fun ChatChooserContent(
             .collect { onVisible(it) }
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-        Text("Chats in your gallery", style = MaterialTheme.typography.titleLarge)
+        Text(words.title, style = MaterialTheme.typography.titleLarge)
         Text(
-            if (chosen.isEmpty()) "Showing every chat. Tick chats to show only those." else "Showing ${GalleryWords.count(chosen.size, "chat", "chats")} you ticked.",
+            if (chosen.isEmpty()) words.none else words.some(chosen.size),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp),
@@ -676,7 +680,7 @@ fun ChatChooserContent(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             FilterChip(selected = !withMedia, onClick = { withMedia = false }, label = { Text("All chats") })
-            FilterChip(selected = withMedia, onClick = { withMedia = true }, label = { Text("With photos or videos") })
+            FilterChip(selected = withMedia, onClick = { withMedia = true }, label = { Text(words.withChip) })
         }
         Text(
             GalleryWords.count(shown.size, "chat", "chats"),
@@ -697,7 +701,7 @@ fun ChatChooserContent(
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                         Text(c.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
                         Text(
-                            GalleryWords.pickLine(c.photos, c.videos, c.known, c.archived, c.failed),
+                            words.line(c),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -708,12 +712,78 @@ fun ChatChooserContent(
             }
         }
         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onShowAll, enabled = chosen.isNotEmpty()) { Text("Show every chat") }
+            val all = words.showAll
+            if (all != null) TextButton(onClick = onShowAll, enabled = chosen.isNotEmpty()) { Text(all) }
             Spacer(Modifier.weight(1f))
             Button(onClick = onDone) { Text("Done") }
         }
     }
 }
+
+/** What a chat chooser says: the gallery's, Music's or Video songs'. */
+data class ChooserWords(
+    val title: String,
+    /** Under the title when nothing is ticked. */
+    val none: String,
+    val some: (Int) -> String,
+    val withChip: String,
+    val line: (ChatPick) -> String,
+    /** The button that clears the ticks; null for none. */
+    val showAll: String? = "Show every chat",
+) {
+    companion object {
+        val Gallery = ChooserWords(
+            title = "Chats in your gallery",
+            none = "Showing every chat. Tick chats to show only those.",
+            some = { "Showing ${GalleryWords.count(it, "chat", "chats")} you ticked." },
+            withChip = "With photos or videos",
+            line = { c -> GalleryWords.pickLine(c.photos, c.videos, c.known, c.archived, c.failed) },
+        )
+
+        val Music = ChooserWords(
+            title = "Chats for Music",
+            none = "Songs from every chat. Tick groups or channels to play only theirs.",
+            some = { "Songs from ${GalleryWords.count(it, "chat", "chats")} you ticked." },
+            withChip = "With songs",
+            line = { c -> GalleryWords.kindLine(c.photos, "song", "songs", c.known, c.archived, c.failed) },
+            showAll = "Every chat",
+        )
+
+        val VideoSongs = ChooserWords(
+            title = "Chats for Video songs",
+            none = "Tick the groups and channels where you get video songs.",
+            some = { "Videos from ${GalleryWords.count(it, "chat", "chats")} you ticked." },
+            withChip = "With videos",
+            line = { c -> GalleryWords.kindLine(c.photos, "video", "videos", c.known, c.archived, c.failed) },
+            showAll = "Untick all",
+        )
+    }
+}
+
+/**
+ * Every chat for a Music or Video songs chooser, Saved Messages first then Telegram's order; the
+ * count (songs or videos) goes in [ChatPick.photos]. Hidden chats stay out.
+ */
+fun kindPicks(
+    listed: List<ChatInfo>,
+    savedId: Long?,
+    counts: Map<Long, KindCount>,
+    hidden: Set<Long>,
+    titleOf: (Long) -> String,
+): List<ChatPick> =
+    listed.sortedWith(
+        compareByDescending<ChatInfo> { it.id == savedId }
+            .thenBy { it.order == 0L }
+            .thenByDescending { if (it.order != 0L) it.order else it.archiveOrder },
+    ).filter { it.id !in hidden }.distinctBy { it.id }.map { c ->
+        val n = counts[c.id]
+        ChatPick(
+            c.id, titleOf(c.id), c, (n?.count ?: 0).coerceAtLeast(0), 0,
+            known = n != null && n.count >= 0,
+            archived = c.order == 0L && c.archiveOrder != 0L && c.id != savedId,
+            failed = n != null && n.count < 0,
+        )
+    }
 
 /** The Albums tab: every chat with photos or videos, as a cover and a count. */
 @Composable

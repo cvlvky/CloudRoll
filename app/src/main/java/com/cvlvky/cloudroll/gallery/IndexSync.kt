@@ -15,6 +15,7 @@ import dev.g000sha256.tdl.dto.MessageVideoNote
 import dev.g000sha256.tdl.dto.SearchMessagesFilter
 import dev.g000sha256.tdl.dto.SearchMessagesFilterDocument
 import dev.g000sha256.tdl.dto.SearchMessagesFilterPhotoAndVideo
+import dev.g000sha256.tdl.dto.SearchMessagesFilterVideo
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,7 +49,13 @@ import java.util.concurrent.ConcurrentHashMap
 object IndexSync {
     const val MEDIA = 0
     const val FILES = 1
-    private val STREAMS = intArrayOf(MEDIA, FILES)
+
+    /** Videos only: reaches older videos (films, video songs) than the photo-heavy MEDIA stream does. */
+    const val VIDEOS = 2
+    private val STREAMS = intArrayOf(MEDIA, FILES, VIDEOS)
+
+    /** For one chat, MEDIA already has its videos. */
+    private val CHAT_STREAMS = intArrayOf(MEDIA, FILES)
 
     private const val PAGE = 100
     const val BACKGROUND_CAP = 25_000
@@ -253,6 +260,8 @@ object IndexSync {
     private fun clearAll() {
         GalleryDb.clear()
         ChatCounts.clear()
+        KindCounts.clearAll()
+        com.cvlvky.cloudroll.movies.TgMovies.clearLibrary()
         epoch++
         lastHeadSync = 0L
         demandPages = 0
@@ -378,7 +387,11 @@ object IndexSync {
         refreshStatus(running = !done)
     }
 
-    private fun filterOf(s: Int): SearchMessagesFilter = if (s == MEDIA) SearchMessagesFilterPhotoAndVideo() else SearchMessagesFilterDocument()
+    private fun filterOf(s: Int): SearchMessagesFilter = when (s) {
+        MEDIA -> SearchMessagesFilterPhotoAndVideo()
+        VIDEOS -> SearchMessagesFilterVideo()
+        else -> SearchMessagesFilterDocument()
+    }
 
     private suspend fun search(s: Int, minDate: Int, maxDate: Int, offset: String): FoundMessages? {
         val c = Tg.client
@@ -412,7 +425,7 @@ object IndexSync {
      * Runs while the album is open; it remembers where it got to.
      */
     suspend fun completeChat(chatId: Long) = withContext(Dispatchers.IO) {
-        for (s in STREAMS) {
+        for (s in CHAT_STREAMS) {
             var (from, done) = GalleryDb.chatState(chatId, s)
             while (!done && currentCoroutineContext().isActive) {
                 val c = Tg.client ?: return@withContext

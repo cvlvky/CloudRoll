@@ -13,6 +13,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -30,9 +31,15 @@ data class TgCopy(val media: TgMedia, val parsed: ParsedName?) {
         ).joinToString(" ")
 }
 
-/** A film found in your chats: TMDB's details and every copy posted. */
+/** The Movies tab's library: films and series found in your chats, and how TMDB matching is going. */
 @Immutable
-data class TgMovie(val tmdbId: Int, val title: String, val year: Int, val poster: String?, val copies: List<TgCopy>, val latest: Int)
+data class Library(
+    val films: List<Film> = emptyList(),
+    val shows: List<Show> = emptyList(),
+    val ready: Boolean = false,
+    val checked: Int = 0,
+    val toCheck: Int = 0,
+)
 
 /** A part-watched Telegram video for Continue watching. */
 @Immutable
@@ -43,11 +50,41 @@ data class Resume(val position: Position, val media: TgMedia, val poster: String
  * and where a given film is in your chats.
  */
 object TgMovies {
-    data class ScanState(val running: Boolean = false, val checked: Int = 0, val total: Int = 0, val done: Boolean = false, val error: String? = null)
-
-    val scan = MutableStateFlow(ScanState())
-    val library = MutableStateFlow<List<TgMovie>>(emptyList())
+    val library = MutableStateFlow(Library())
     private val mutex = Mutex()
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    private var refreshJob: kotlinx.coroutines.Job? = null
+
+    @Volatile
+    private var again = false
+
+    /**
+     * Asks for the library to be built again (new videos were indexed, a key was added). A build that
+     * is running finishes first (its TMDB lookups are not thrown away), then one more runs.
+     */
+    fun requestRefresh() {
+        synchronized(this) {
+            if (refreshJob?.isActive == true) {
+                again = true
+                return
+            }
+            refreshJob = scope.launch {
+                do {
+                    again = false
+                    refreshLibrary()
+                } while (again)
+            }
+        }
+    }
+
+    /** Signed out or another account: the library goes. */
+    fun clearLibrary() {
+        synchronized(this) {
+            refreshJob?.cancel()
+            refreshJob = null
+        }
+        library.value = Library()
+    }
     private val inFlight = Semaphore(4)
 
     /** Looks a cleaned file name up on TMDB once, then remembers the answer. */
@@ -83,60 +120,52 @@ object TgMovies {
     fun parsedOf(m: TgMedia): ParsedName? =
         TitleParser.parse(m.fileName) ?: TitleParser.parse(m.caption)
 
-    private fun isFilm(m: TgMedia): Boolean =
-        m.isVideo && m.kind != com.cvlvky.cloudroll.tg.Kind.GIF && (m.duration == 0 || m.duration >= 40 * 60 || m.size >= 300L * 1024 * 1024)
-
-    /** Reads the newest videos in your chats and finds which films they are. */
-    suspend fun scanLibrary(force: Boolean = false) {
-        if (!Prefs.findMovies.value || !Tmdb.hasKey()) return
-        if (!mutex.tryLock()) return
+    /**
+     * Builds the library from the gallery index (videos over 40 minutes in every chat, group and
+     * channel), then puts TMDB's posters and titles on, when a key is set. Matches are remembered,
+     * so only new films are looked up.
+     */
+    suspend fun refreshLibrary(): Unit = withContext(Dispatchers.IO) {
+        if (!com.cvlvky.cloudroll.gallery.GalleryDb.ready || !com.cvlvky.cloudroll.gallery.IndexSync.usable()) return@withContext
+        if (!mutex.tryLock()) return@withContext
         try {
-            if (!force && scan.value.done && library.value.isNotEmpty()) return
-            scan.value = ScanState(running = true)
-            val videos = ArrayList<TgMedia>()
-            for (filter in listOf(MediaFilter.VIDEOS, MediaFilter.FILES)) {
-                var cursor = ""
-                for (i in 0 until 6) {
-                    val page = runCatching { Repo.searchAll(filter, "", cursor) }.getOrNull() ?: break
-                    videos += page.items.filter(::isFilm)
-                    cursor = page.next ?: break
-                }
-            }
-            val unique = videos.distinctBy { it.key }
-            val parsed = unique.mapNotNull { m -> parsedOf(m)?.takeIf { !it.isEpisode }?.let { m to it } }
-            scan.value = ScanState(running = true, total = parsed.size)
+            val hidden = Prefs.hiddenChats.value.mapNotNull { it.toLongOrNull() }.toSet()
+            val (films, shows) = FilmLibrary.build(com.cvlvky.cloudroll.gallery.GalleryDb.longVideos(hidden))
+            // What TMDB said before comes from the phone at once.
+            val known = films.map { f -> Db.match(f.key)?.takeIf { it.tmdbId != 0 }?.let { m -> FilmLibrary.withMatch(f, m.tmdbId, m.title, m.year, m.poster) } ?: f }
+            library.value = Library(FilmLibrary.mergeSame(known), shows, ready = true)
+            if (!Prefs.findMovies.value || !Tmdb.hasKey()) return@withContext
+            val todo = known.filter { it.tmdbId == 0 && stale(it.key) }
+            if (todo.isEmpty()) return@withContext
+            library.value = library.value.copy(toCheck = todo.size)
             var checked = 0
-            val matched = coroutineScope {
-                parsed.map { (m, p) ->
+            val updated = known.associateBy { it.key }.toMutableMap()
+            coroutineScope {
+                todo.map { f ->
                     async {
-                        val match = match(p)
+                        val m = match(ParsedName(f.title, f.year, null, null, f.quality))
                         synchronized(this@TgMovies) {
                             checked++
-                            scan.value = scan.value.copy(checked = checked)
+                            if (m != null) updated[f.key] = FilmLibrary.withMatch(f, m.tmdbId, m.title, m.year, m.poster)
+                            // Posters appear in batches, not one at a time.
+                            if (checked % 8 == 0 || checked == todo.size) {
+                                library.value = Library(FilmLibrary.mergeSame(updated.values.toList()), shows, ready = true, checked = checked, toCheck = todo.size)
+                            }
                         }
-                        match?.let { Triple(it, m, p) }
                     }
-                }.awaitAll().filterNotNull()
+                }.awaitAll()
             }
-            library.value = matched.groupBy { it.first.tmdbId }.map { (id, list) ->
-                val first = list.first().first
-                TgMovie(
-                    tmdbId = id,
-                    title = first.title,
-                    year = first.year,
-                    poster = first.poster.ifBlank { null },
-                    copies = list.map { TgCopy(it.second, it.third) }
-                        .sortedWith(compareByDescending<TgCopy> { TitleParser.qualityRank(it.quality) }.thenByDescending { it.media.size }),
-                    latest = list.maxOf { it.second.date },
-                )
-            }.sortedByDescending { it.latest }
-            scan.value = ScanState(done = true, checked = parsed.size, total = parsed.size)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            scan.value = ScanState(done = true, error = e.message)
+            android.util.Log.w("TgMovies", "Library failed", e)
         } finally {
             mutex.unlock()
         }
     }
+
+    /** Not looked up yet, or "no match" more than a week ago (TMDB adds films every day). */
+    private fun stale(key: String): Boolean = Db.match(key)?.let { it.tmdbId == 0 && System.currentTimeMillis() - it.checkedAt > 7 * 24 * 3600_000L } ?: true
 
     /**
      * Every copy of a film in your chats: searched by its title (and original title), then kept
@@ -149,7 +178,8 @@ object TgMovies {
                 async { runCatching { Repo.searchAll(f, q, "").items }.getOrDefault(emptyList()) }
             }
         }.awaitAll().flatten().distinctBy { it.key }
-        val fromLibrary = library.value.firstOrNull { it.tmdbId == tmdbId }?.copies.orEmpty()
+        val fromLibrary = library.value.films.firstOrNull { tmdbId != null && it.tmdbId == tmdbId }?.copies.orEmpty().take(12)
+            .map { c -> async { Repo.media(c.chatId, c.msgId)?.let { TgCopy(it, parsedOf(it)) } } }.awaitAll().filterNotNull()
         val found = results.filter { it.isVideo }.mapNotNull { m ->
             val p = parsedOf(m)
             val score = p?.let { maxOf(TitleParser.similarity(it.title, title), originalTitle?.let { o -> TitleParser.similarity(it.title, o) } ?: 0.0) } ?: 0.0

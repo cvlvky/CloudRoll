@@ -10,3 +10,6 @@
 # jxl-coder (JPEG XL) calls into libjxl through JNI by class and method name.
 -keep class com.awxkee.jxlcoder.** { *; }
 -dontwarn com.awxkee.jxlcoder.**
+# TensorFlow Lite (People) calls into its native library by class and method name.
+-keep class org.tensorflow.lite.** { *; }
+-dontwarn org.tensorflow.lite.**

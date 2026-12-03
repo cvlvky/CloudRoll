@@ -58,6 +58,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -121,6 +122,7 @@ import kotlin.math.abs
 @Composable
 fun ViewerScreen(listId: Int, start: Int) {
     val list = remember(listId) { ViewerLists.get(listId) }
+    val playAll = remember(listId) { ViewerLists.playsAll(listId) }
     if (list.isEmpty()) {
         LaunchedEffect(Unit) { Nav.back() }
         return
@@ -179,7 +181,16 @@ fun ViewerScreen(listId: Int, start: Int) {
         ) { page ->
             val m = list[page]
             if (m.isVideo) {
-                VideoPage(m, active = pager.currentPage == page, showControls = !inPip, onControls = { chrome = it })
+                VideoPage(
+                    m,
+                    active = pager.currentPage == page,
+                    showControls = !inPip,
+                    onControls = { chrome = it },
+                    onEnded = {
+                        // Video songs play one after another.
+                        if (playAll && pager.currentPage == page && page < list.lastIndex) scope.launch { pager.animateScrollToPage(page + 1) }
+                    },
+                )
             } else {
                 PhotoPage(
                     m,
@@ -387,7 +398,8 @@ private fun savePosition(m: TgMedia, player: Player) {
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun VideoPage(m: TgMedia, active: Boolean, showControls: Boolean, onControls: (Boolean) -> Unit) {
+private fun VideoPage(m: TgMedia, active: Boolean, showControls: Boolean, onControls: (Boolean) -> Unit, onEnded: () -> Unit = {}) {
+    val endedNow by rememberUpdatedState(onEnded)
     val ctx = LocalContext.current
     val activity = ctx as? Activity
     if (!active) {
@@ -430,6 +442,7 @@ private fun VideoPage(m: TgMedia, active: Boolean, showControls: Boolean, onCont
                 if (playbackState == Player.STATE_ENDED && m.kind != Kind.GIF) {
                     Db.removePosition(m.key)
                     ended = true
+                    endedNow()
                 }
             }
         }

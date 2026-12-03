@@ -13,12 +13,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Brightness6
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.GridView
@@ -35,6 +38,7 @@ import androidx.compose.material.icons.filled.PictureInPicture
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -108,6 +112,10 @@ fun SettingsScreen() {
     val downloadWifi by Prefs.downloadWifiOnly.flow.collectAsState()
     val joinParts by Prefs.joinParts.flow.collectAsState()
     val backupOn by Prefs.backupEnabled.flow.collectAsState()
+    val faceGroups by Prefs.faceGroups.flow.collectAsState()
+    val faceMobile by Prefs.faceMobile.flow.collectAsState()
+    val faceChannels by Prefs.faceChannels.flow.collectAsState()
+    var confirmFaces by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { cache = Tg.cacheSize() }
 
     Column(Modifier.fillMaxSize()) {
@@ -144,14 +152,15 @@ fun SettingsScreen() {
             ) { keyDialog = "omdb" }
             ActionRow(Icons.Filled.Language, "Film languages", Prefs.langs().joinToString(", ") { com.cvlvky.cloudroll.movies.MOVIE_LANGS[it] ?: it }) { langDialog = true }
             ActionRow(Icons.Filled.Public, "Streaming country", com.cvlvky.cloudroll.movies.MOVIE_REGIONS[region] ?: region) { regionDialog = true }
-            SwitchRow(Icons.Filled.Search, "Find films in my Telegram", "Matches the videos in your chats with TMDB, by their file names", findMovies) {
+            SwitchRow(Icons.Filled.Search, "Posters for my films", "Looks the films in your chats up on TMDB, by their file names", findMovies) {
                 Prefs.findMovies.value = it
+                if (it) com.cvlvky.cloudroll.movies.TgMovies.requestRefresh()
             }
             ActionRow(Icons.Filled.Refresh, "Match the films again", "Forgets the matches and looks every video up again") {
                 Db.clearMatches()
                 com.cvlvky.cloudroll.movies.Tmdb.clearCache()
                 MovieRows.clear()
-                scope.launch { com.cvlvky.cloudroll.movies.TgMovies.scanLibrary(force = true) }
+                com.cvlvky.cloudroll.movies.TgMovies.requestRefresh()
                 toast(ctx, "Matching again")
             }
             if (com.cvlvky.cloudroll.movies.ReelPulse.installed(ctx)) {
@@ -202,6 +211,24 @@ fun SettingsScreen() {
             SwitchRow(Icons.Filled.PictureInPicture, "Picture-in-picture", "Keep a video playing in a small window when you leave the app", pip) {
                 Prefs.pip.value = it
             }
+
+            SectionLabel("People")
+            SwitchRow(
+                Icons.Filled.Face,
+                "Group photos by faces",
+                "Finds faces in your photos on this phone and puts each person's photos together",
+                faceGroups,
+            ) {
+                Prefs.faceGroups.value = it
+                if (it) com.cvlvky.cloudroll.faces.FaceScan.start() else com.cvlvky.cloudroll.faces.FaceScan.stop()
+            }
+            SwitchRow(Icons.Filled.SignalCellularAlt, "Look for faces on mobile data", "Normally it waits for Wi-Fi: it downloads each photo once", faceMobile) {
+                Prefs.faceMobile.value = it
+            }
+            SwitchRow(Icons.Filled.Campaign, "Include channels", "Normally only your chats, groups and Saved Messages", faceChannels) {
+                Prefs.faceChannels.value = it
+            }
+            ActionRow(Icons.Filled.DeleteSweep, "Delete face data", "Removes every face, person and name found on this phone") { confirmFaces = true }
 
             SectionLabel("Saved and downloads")
             ActionRow(
@@ -379,6 +406,21 @@ fun SettingsScreen() {
             dismissButton = { TextButton(onClick = { confirmRebuild = false }) { Text("Cancel") } },
         )
     }
+    if (confirmFaces) {
+        AlertDialog(
+            onDismissRequest = { confirmFaces = false },
+            title = { Text("Delete face data?") },
+            text = { Text("Every face, person and name CloudRoll found goes. Your photos stay. If People is on, it starts looking again from the beginning.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmFaces = false
+                    com.cvlvky.cloudroll.faces.FaceScan.deleteAll()
+                    toast(ctx, "Face data deleted")
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { confirmFaces = false }) { Text("Cancel") } },
+        )
+    }
     if (confirmLogout) {
         AlertDialog(
             onDismissRequest = { confirmLogout = false },
@@ -398,6 +440,7 @@ fun SettingsScreen() {
                     confirmLogout = false
                     Nav.clear()
                     Feeds.clear()
+                    ChatFeeds.clear()
                     Tg.logOut()
                 }) { Text("Sign out") }
             },

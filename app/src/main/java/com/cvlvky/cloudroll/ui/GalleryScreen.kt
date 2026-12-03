@@ -58,6 +58,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -400,6 +401,8 @@ fun GalleryScreen() {
     LaunchedEffect(Unit) {
         IndexSync.start()
         Tg.loadArchivedChats()
+        // People looks for faces while the app is open (when it is on).
+        com.cvlvky.cloudroll.faces.FaceScan.start()
     }
     // Ticked chats are indexed in full, so the gallery shows all of their photos and videos.
     LaunchedEffect(chosen) { if (chosen.isNotEmpty()) IndexSync.completeChats(chosen) }
@@ -417,11 +420,14 @@ fun GalleryScreen() {
     }
 
     val starredFeedNow = remember(starred) { starredFeed(starred) }
-    Column(Modifier.fillMaxSize()) {
+    // The title bar slides away while scrolling down and comes back on the way up.
+    val bar = TopAppBarDefaults.enterAlwaysScrollBehavior()
+    Column(Modifier.fillMaxSize().nestedScroll(bar.nestedScrollConnection)) {
         when {
             selection.isNotEmpty() && tab == GalleryTab.STARRED -> SelectionBar(starredFeedNow, selection)
             selection.isNotEmpty() -> IndexSelectionBar(rowsShown, selection)
             else -> TopAppBar(
+                scrollBehavior = bar,
                 title = {
                     if (searching) {
                         OutlinedTextField(
@@ -446,7 +452,7 @@ fun GalleryScreen() {
                     } else {
                         IconButton(onClick = {
                             searching = true
-                            if (tab == GalleryTab.ALBUMS || tab == GalleryTab.STARRED) tabName = GalleryTab.PHOTOS.name
+                            if (tab == GalleryTab.ALBUMS || tab == GalleryTab.STARRED || tab == GalleryTab.PEOPLE) tabName = GalleryTab.PHOTOS.name
                         }) { Icon(Icons.Filled.Search, "Search") }
                         if (tab == GalleryTab.PHOTOS || tab == GalleryTab.VIDEOS) {
                             IconButton(onClick = { showOptions = true }) { Icon(Icons.Filled.Tune, "Sort and view") }
@@ -606,6 +612,7 @@ fun GalleryScreen() {
                     )
                 }
             }
+            GalleryTab.PEOPLE -> PeopleTab()
             GalleryTab.STARRED -> MediaGrid(
                 feed = starredFeedNow,
                 selection = selection,
