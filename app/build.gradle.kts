@@ -123,6 +123,11 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-ui:1.11.1")
     implementation("androidx.media3:media3-session:1.11.1")
+    // Cast to TV: Media3's Cast player and button (Google Cast, through Google Play services).
+    implementation("androidx.media3:media3-cast:1.11.1")
+    // Media3's FFmpeg sound decoder (Java side, Apache 2.0, in src/main/java/androidx/media3/decoder/ffmpeg).
+    // Its native part is built by CI (.github/scripts/build-ffmpeg.sh); without it, sound plays as before.
+    compileOnly("org.checkerframework:checker-qual:3.48.4")
 
     // Images: Coil loads and caches pictures (Telegram files and movie posters); Telephoto zooms
     // big photos with sub-sampling, so a 50 MP original stays sharp without filling the memory.
@@ -142,6 +147,12 @@ dependencies {
     // People: faces found on the phone (ML Kit, bundled model) and told apart (MobileFaceNet on TensorFlow Lite).
     implementation("com.google.mlkit:face-detection:16.1.7")
     implementation("org.tensorflow:tensorflow-lite:2.16.1")
+
+    // Search inside photos: words in photos and what they show, read on the phone by ML Kit. These use
+    // the models inside Google Play services (downloaded once), so the APK stays small.
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
+    implementation("com.google.android.gms:play-services-mlkit-image-labeling:16.0.8")
+    implementation("com.google.android.gms:play-services-base:18.5.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.16.1")

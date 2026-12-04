@@ -18,6 +18,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -56,6 +59,14 @@ fun FilmScreen(key: String, show: Boolean) {
     val state = rememberLazyListState()
     // One tap at a time: a long series takes a moment to gather.
     var opening by remember { mutableStateOf(false) }
+    // Watched episodes get a tick, part-watched ones a bar (read again when coming back from the player).
+    val depth = Nav.stack.size
+    val marks by produceState(Pair(emptySet<String>(), emptyMap<String, com.cvlvky.cloudroll.data.Position>()), copies, depth) {
+        value = withContext(Dispatchers.IO) {
+            val keys = copies.map { it.key }
+            com.cvlvky.cloudroll.data.Db.watchedOf(keys) to com.cvlvky.cloudroll.data.Db.positionsOf(keys)
+        }
+    }
     // Pictures for the rows on screen (and a few below), however long the series is.
     LaunchedEffect(copies, state) {
         snapshotFlow { state.layoutInfo.visibleItemsInfo.map { it.index } }
@@ -103,7 +114,15 @@ fun FilmScreen(key: String, show: Boolean) {
             }
             itemsIndexed(copies, key = { _, c -> c.key }) { i, c ->
                 Column(Modifier.animateItem()) {
-                    CopyRow(c, TileCache[c.key], Tg.chatTitle(c.chatId), copyLabel(c, i)) {
+                    val pos = marks.second[c.key]
+                    CopyRow(
+                        c,
+                        TileCache[c.key],
+                        Tg.chatTitle(c.chatId),
+                        copyLabel(c, i),
+                        progress = pos?.let { p -> if (p.duration > 0) p.position.toFloat() / p.duration else null },
+                        watched = c.key in marks.first,
+                    ) {
                         if (opening) return@CopyRow
                         opening = true
                         scope.launch {

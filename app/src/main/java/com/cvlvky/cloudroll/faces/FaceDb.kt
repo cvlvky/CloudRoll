@@ -238,6 +238,26 @@ object FaceDb {
         return out
     }
 
+    /**
+     * The people in one photo, for the viewer: not hidden, in at least two photos, each with the face
+     * picture to show (this photo's face when it has one, else the person's picture).
+     */
+    fun peopleIn(chatId: Long, msgId: Long): List<Person> {
+        val out = ArrayList<Person>()
+        db.rawQuery(
+            "SELECT p.id, p.name, p.hidden, (SELECT COUNT(DISTINCT f2.chat_id || ':' || f2.msg_id) FROM faces f2 WHERE f2.person = p.id) AS n, " +
+                "CASE WHEN f.crop = 1 THEN f.id ELSE p.cover END FROM faces f JOIN people p ON p.id = f.person " +
+                "WHERE f.chat_id = $chatId AND f.msg_id = $msgId AND p.hidden = 0 ORDER BY (p.name = '') ASC, f.l ASC",
+            null,
+        ).use { c ->
+            while (c.moveToNext()) {
+                val person = Person(c.getLong(0), c.getString(1), c.getInt(2) != 0, c.getInt(3), c.getLong(4))
+                if (person.photos >= 2 && out.none { it.id == person.id }) out += person
+            }
+        }
+        return out
+    }
+
     fun facesOf(person: Long): List<FaceRow> = faces("person = ?", arrayOf(person.toString()))
 
     fun face(id: Long): FaceRow? = faces("id = ?", arrayOf(id.toString())).firstOrNull()

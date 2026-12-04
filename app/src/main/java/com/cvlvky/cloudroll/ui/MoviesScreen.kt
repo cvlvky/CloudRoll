@@ -301,12 +301,54 @@ fun PosterCard(
 @Composable
 private fun ContinueWatchingShelf(refresh: Int, inset: Dp = 16.dp) {
     var list by remember { mutableStateOf<List<Resume>?>(null) }
+    var upNext by remember { mutableStateOf<List<com.cvlvky.cloudroll.movies.UpNext>>(emptyList()) }
     val depth = Nav.stack.size
+    val lib by TgMovies.library.collectAsState()
+    val scope = rememberCoroutineScope()
     LaunchedEffect(refresh, depth) { if (depth == 0) list = TgMovies.continueWatching() }
-    val items = list
-    if (items.isNullOrEmpty()) return
+    LaunchedEffect(refresh, depth, lib.shows) { if (depth == 0) upNext = TgMovies.upNext() }
+    val items = list.orEmpty()
+    if (items.isEmpty() && upNext.isEmpty()) return
     Shelf("Continue watching", inset = inset) {
         LazyRow(contentPadding = PaddingValues(horizontal = inset), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            // The next episode of a series you finished an episode of.
+            items(upNext, key = { "next:" + it.next.key }) { u ->
+                Column(
+                    Modifier.width(168.dp).clickable {
+                        scope.launch {
+                            val same = u.show.episodes.filter { it.chatId == u.next.chatId }
+                                .sortedWith(compareBy({ it.season ?: 0 }, { it.episode ?: 0 }, { it.date }))
+                            val resolved = com.cvlvky.cloudroll.gallery.TileCache.resolve(same.map { it.chatId to it.msgId })
+                            val at = resolved.indexOfFirst { it.key == u.next.key }
+                            if (at >= 0) openViewer(resolved, at, playAll = true) else openViewer(listOf(u.media), 0)
+                        }
+                    },
+                ) {
+                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp))) {
+                        TdImage(u.media.thumb, u.media.mini, Modifier.fillMaxSize())
+                        Text(
+                            "Up next",
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(6.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MaterialTheme.colorScheme.primary)
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                    Text(
+                        u.show.title,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                    Text(u.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             items(items, key = { it.position.key }) { r ->
                 Column(Modifier.width(168.dp).clickable { openViewer(listOf(r.media), 0) }) {
                     Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp))) {

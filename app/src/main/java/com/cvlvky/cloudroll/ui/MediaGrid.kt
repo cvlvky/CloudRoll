@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
@@ -106,6 +107,13 @@ fun SelectionBar(feed: Feed, selection: SnapshotStateList<String>) {
     val starred by Prefs.starred.flow.collectAsState()
     val chosen = feed.items.filter { it.key in selection }
     val allStarred = chosen.isNotEmpty() && chosen.all { it.key in starred }
+    var sending by remember { mutableStateOf<List<TgMedia>?>(null) }
+    sending?.let { items ->
+        SendSheet(items.size, load = { items }, onDismiss = {
+            sending = null
+            selection.clear()
+        })
+    }
     TopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
         navigationIcon = { IconButton(onClick = { selection.clear() }) { Icon(Icons.Filled.Close, "Clear selection") } },
@@ -126,6 +134,7 @@ fun SelectionBar(feed: Feed, selection: SnapshotStateList<String>) {
                 toast(ctx, if (ok.size == chosen.size) "Saving ${ok.size} to your phone" else "Saving ${ok.size}; ${chosen.size - ok.size} can't be saved")
                 selection.clear()
             }) { Icon(Icons.Filled.Download, "Save to phone") }
+            IconButton(onClick = { sending = chosen }) { Icon(Icons.AutoMirrored.Filled.Send, "Send to a chat") }
             IconButton(onClick = {
                 val list = chosen.filter { it.canSave }
                 if (list.isEmpty()) {

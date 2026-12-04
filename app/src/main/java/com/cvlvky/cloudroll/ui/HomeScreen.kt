@@ -86,6 +86,14 @@ fun MainApp() {
             Nav.go(it)
         }
     }
+    // A photo tapped on the home-screen widget.
+    val photoLink by DeepLinks.photo
+    LaunchedEffect(photoLink) {
+        val (chat, msg) = photoLink ?: return@LaunchedEffect
+        DeepLinks.photo.value = null
+        val m = com.cvlvky.cloudroll.tg.Repo.media(chat, msg)
+        if (m != null) openViewer(listOf(m), 0)
+    }
     // Screens slide in from the side and back out; photos and videos fade in and out.
     AnimatedContent(
         targetState = Nav.stack.size to top,
@@ -123,6 +131,11 @@ fun MainApp() {
                         Screen.Backup -> BackupScreen(asScreen = true)
                         is Screen.Film -> FilmScreen(top.filmKey, top.show)
                         is Screen.Person -> PersonScreen(top.id)
+                        is Screen.Edit -> EditorScreen(top.chatId, top.msgId)
+                        Screen.Equalizer -> EqualizerScreen()
+                        Screen.Queue -> QueueScreen()
+                        is Screen.Playlist -> PlaylistScreen(top.id)
+                        is Screen.SongGroup -> SongGroupScreen(top.kind, top.name)
                     }
                 }
             }

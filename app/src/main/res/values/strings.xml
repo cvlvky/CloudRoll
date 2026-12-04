@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">CloudRoll</string>
+    <string name="widget_title">On this day</string>
+    <string name="widget_photo">A photo from your chats</string>
+    <string name="widget_description">A photo from this day in an earlier year, from your Telegram chats</string>
 </resources>

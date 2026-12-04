@@ -163,6 +163,8 @@ object Tg {
         IndexSync.init(appContext)
         SavedSync.init(appContext)
         com.cvlvky.cloudroll.faces.FaceScan.init(appContext)
+        com.cvlvky.cloudroll.photos.PhotoText.init(appContext)
+        com.cvlvky.cloudroll.music.MusicLib.init(appContext)
         start()
     }
 
@@ -241,6 +243,8 @@ object Tg {
                 if (u.isPermanent && !u.fromCache) {
                     IndexSync.onDeleted(u.chatId, u.messageIds)
                     SavedSync.onDeleted(u.chatId, u.messageIds)
+                    com.cvlvky.cloudroll.photos.PhotoText.messagesDeleted(u.chatId, u.messageIds)
+                    com.cvlvky.cloudroll.music.MusicLib.remove(u.chatId, u.messageIds)
                 }
             }
         }
@@ -289,6 +293,7 @@ object Tg {
                     IndexSync.signedIn(it)
                     SavedSync.signedIn(it)
                     com.cvlvky.cloudroll.faces.FaceScan.signedIn(it)
+                    com.cvlvky.cloudroll.photos.PhotoText.signedIn(it)
                 }
                 _auth.value = Auth.Ready
                 onReady(c)
@@ -427,8 +432,11 @@ object Tg {
         Prefs.clearAccountData()
         Db.clearBackups()
         Db.clearSaved()
+        Db.clearAccountExtras()
         IndexSync.forgetAccount()
         com.cvlvky.cloudroll.faces.FaceScan.forgetAccount()
+        com.cvlvky.cloudroll.photos.PhotoText.forgetAccount()
+        com.cvlvky.cloudroll.music.MusicLib.clear()
         TileCache.clear()
         // Files waiting to be saved or uploaded belong to the account signing out.
         com.cvlvky.cloudroll.transfer.SaveEngine.cancel()

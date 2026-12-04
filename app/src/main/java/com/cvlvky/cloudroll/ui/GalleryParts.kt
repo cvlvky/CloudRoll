@@ -140,6 +140,8 @@ data class GalleryOptions(
     val originals: Boolean = true,
     val chatBadges: Boolean = false,
     val columns: Int = 4,
+    /** A photo or video sent to several chats shows once. */
+    val once: Boolean = false,
 )
 
 data class ChatChipData(val chatId: Long, val title: String, val info: ChatInfo?)
@@ -598,6 +600,9 @@ fun GalleryOptionsContent(o: GalleryOptions, videos: Boolean, onChange: (Gallery
         ) { onChange(o.copy(originals = it)) }
         OptionSwitch("Show the chat on each photo", "A small chat picture in the corner of every tile", o.chatBadges) {
             onChange(o.copy(chatBadges = it))
+        }
+        OptionSwitch("Show each photo once", "A photo or video forwarded to several chats appears only once, where it was first sent", o.once) {
+            onChange(o.copy(once = it))
         }
         Spacer(Modifier.height(16.dp))
     }

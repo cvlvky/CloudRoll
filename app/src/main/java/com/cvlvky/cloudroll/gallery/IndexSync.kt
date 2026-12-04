@@ -480,6 +480,6 @@ object IndexSync {
         }
         val format = if (GType.isFile(type)) Formats.formatOf(media.mime, media.fileName) else ""
         val text = (media.fileName + " " + media.caption).trim().lowercase(Locale.ROOT).take(400)
-        return IndexRow(m.chatId, m.id, m.date, type, media.size, media.width, media.height, media.duration, format, text)
+        return IndexRow(m.chatId, m.id, m.date, type, media.size, media.width, media.height, media.duration, format, text, media.file.remote.uniqueId)
     }
 }

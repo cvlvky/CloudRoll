@@ -56,6 +56,7 @@ object GalleryDb {
                 if (!db.isReadOnly) {
                     db.execSQL(COUNTS_TABLE)
                     db.execSQL(KIND_COUNTS_TABLE)
+                    addUidColumn(db)
                 }
             }
 
@@ -73,6 +74,21 @@ object GalleryDb {
 
     private const val COUNTS_TABLE =
         "CREATE TABLE IF NOT EXISTS chat_counts (chat_id INTEGER PRIMARY KEY, photos INTEGER NOT NULL, videos INTEGER NOT NULL, checked INTEGER NOT NULL)"
+
+    /**
+     * Telegram's id for the file itself ("" while unknown): a photo forwarded to five chats has the
+     * same one everywhere, so "Show each photo once" can hide the copies. Added without dropping the
+     * index; rows indexed before get theirs filled in by [IndexSync] when it is turned on.
+     */
+    private fun addUidColumn(db: SQLiteDatabase) {
+        val has = db.rawQuery("PRAGMA table_info(media)", null).use { c ->
+            var found = false
+            while (c.moveToNext()) if (c.getString(1) == "uid") found = true
+            found
+        }
+        if (!has) db.execSQL("ALTER TABLE media ADD COLUMN uid TEXT NOT NULL DEFAULT ''")
+        db.execSQL("CREATE INDEX IF NOT EXISTS media_uid ON media (uid) WHERE uid != ''")
+    }
 
     private fun recreate(db: SQLiteDatabase) {
         db.execSQL("DROP TABLE IF EXISTS media")
@@ -94,6 +110,7 @@ object GalleryDb {
         db.execSQL("CREATE INDEX media_chat_date ON media (chat_id, date)")
         db.execSQL("CREATE TABLE streams (id INTEGER PRIMARY KEY, head INTEGER, tail INTEGER, done INTEGER, scanned INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE TABLE chats (chat_id INTEGER NOT NULL, stream INTEGER NOT NULL, from_id INTEGER, done INTEGER, PRIMARY KEY (chat_id, stream))")
+        addUidColumn(db)
     }
 
     /** Tests only: closes the database file. */
@@ -113,8 +130,8 @@ object GalleryDb {
         var added = 0
         val d = db
         val stmt = d.compileStatement(
-            "INSERT OR REPLACE INTO media (chat_id, msg_id, date, type, size, width, height, duration, format, text) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO media (chat_id, msg_id, date, type, size, width, height, duration, format, text, uid) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         val exists = d.compileStatement("SELECT COUNT(*) FROM media WHERE chat_id = ? AND msg_id = ?")
         d.beginTransaction()
@@ -133,6 +150,7 @@ object GalleryDb {
                 stmt.bindLong(8, r.duration.toLong())
                 stmt.bindString(9, r.format)
                 stmt.bindString(10, r.text)
+                stmt.bindString(11, r.uid)
                 stmt.executeInsert()
             }
             d.setTransactionSuccessful()
@@ -203,8 +221,18 @@ object GalleryDb {
     fun load(q: GalleryQuery, limit: Int = 0): RowSet {
         val sql = GallerySql.build(q)
         val lim = if (limit > 0) " LIMIT $limit" else ""
+        // "Show each photo once": of the copies of one file, only the first one sent stays.
+        val from = if (q.once) {
+            "(SELECT * FROM media m WHERE NOT (m.uid != '' AND EXISTS (SELECT 1 FROM media o WHERE o.uid = m.uid AND o.uid != '' AND " +
+                "(o.date < m.date OR (o.date = m.date AND (o.chat_id < m.chat_id OR (o.chat_id = m.chat_id AND o.msg_id < m.msg_id))))" +
+                (if (q.hidden.isNotEmpty()) " AND o.chat_id NOT IN (${q.hidden.joinToString(",")})" else "") +
+                (q.chats?.let { if (it.isEmpty()) " AND 0" else " AND o.chat_id IN (${it.joinToString(",")})" } ?: "") +
+                " AND o.type IN (${q.types.joinToString(",")}))))"
+        } else {
+            "media"
+        }
         db.rawQuery(
-            "SELECT chat_id, msg_id, date, type, size, duration, format FROM media WHERE ${sql.where} ORDER BY ${sql.orderBy}$lim",
+            "SELECT chat_id, msg_id, date, type, size, duration, format FROM $from WHERE ${sql.where} ORDER BY ${sql.orderBy}$lim",
             sql.args,
         ).use { c ->
             val n = c.count
@@ -331,6 +359,39 @@ object GalleryDb {
             }
         }
         return out
+    }
+
+    // ---- File ids for "Show each photo once" ----
+
+    /** Photos and videos indexed before file ids were kept, newest first, as (chat, message). */
+    fun withoutUid(limit: Int): List<Pair<Long, Long>> {
+        val out = ArrayList<Pair<Long, Long>>()
+        db.rawQuery("SELECT chat_id, msg_id FROM media WHERE uid = '' ORDER BY date DESC LIMIT $limit", null).use { c ->
+            while (c.moveToNext()) out += c.getLong(0) to c.getLong(1)
+        }
+        return out
+    }
+
+    fun countWithoutUid(): Int = db.rawQuery("SELECT COUNT(*) FROM media WHERE uid = ''", null).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+
+    /** Saves file ids; a message that is gone gets "-" so it isn't asked for again. */
+    fun setUids(chatId: Long, uids: Map<Long, String>) {
+        if (uids.isEmpty()) return
+        val d = db
+        val stmt = d.compileStatement("UPDATE media SET uid = ? WHERE chat_id = ? AND msg_id = ?")
+        d.beginTransaction()
+        try {
+            for ((msg, uid) in uids) {
+                stmt.bindString(1, uid)
+                stmt.bindLong(2, chatId)
+                stmt.bindLong(3, msg)
+                stmt.executeUpdateDelete()
+            }
+            d.setTransactionSuccessful()
+        } finally {
+            stmt.close()
+            d.endTransaction()
+        }
     }
 
     // ---- Sync state ----

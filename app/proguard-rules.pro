@@ -13,3 +13,10 @@
 # TensorFlow Lite (People) calls into its native library by class and method name.
 -keep class org.tensorflow.lite.** { *; }
 -dontwarn org.tensorflow.lite.**
+# Media3's FFmpeg sound decoder: found by name by DefaultRenderersFactory, and called from native code.
+-keep class androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer { <init>(...); }
+-keep,includedescriptorclasses class androidx.media3.decoder.ffmpeg.** { native <methods>; }
+-keep,includedescriptorclasses class androidx.media3.decoder.ffmpeg.FfmpegAudioDecoder {
+  private java.nio.ByteBuffer growOutputBuffer(androidx.media3.decoder.SimpleDecoderOutputBuffer, int);
+}
+-dontwarn androidx.media3.decoder.ffmpeg.**

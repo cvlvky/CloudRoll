@@ -47,6 +47,10 @@ data class Library(
 @Immutable
 data class Resume(val position: Position, val media: TgMedia, val poster: String?)
 
+/** The next episode of a series you are watching: the one after the last you finished. */
+@Immutable
+data class UpNext(val show: Show, val next: FilmCopy, val media: TgMedia, val label: String, val watchedAt: Long)
+
 /**
  * The bridge between Telegram and the movie world: which videos in your chats are which films,
  * and where a given film is in your chats.
@@ -274,5 +278,39 @@ object TgMovies {
                 Resume(pos, media, poster)
             }
         }
+    }
+
+    /** The episode after the last one finished in each series (from the same chat), latest first. */
+    suspend fun upNext(limit: Int = 10): List<UpNext> {
+        val shows = library.value.shows
+        if (shows.isEmpty()) return emptyList()
+        val recent = withContext(Dispatchers.IO) { Db.watchedSince(System.currentTimeMillis() - 45L * 24 * 3600_000L) }
+        if (recent.isEmpty()) return emptyList()
+        val resuming = withContext(Dispatchers.IO) { Db.continueWatching(60) }.mapTo(HashSet()) { it.key }
+        val at = recent.toMap()
+        val out = ArrayList<UpNext>()
+        for (show in shows) {
+            val last = show.episodes.filter { it.key in at }.maxByOrNull { at.getValue(it.key) } ?: continue
+            val next = nextEpisode(show, last, withContext(Dispatchers.IO) { Db.watchedOf(show.episodes.map { it.key }) }) ?: continue
+            if (next.key in resuming) continue
+            val media = resumeCache[next.key] ?: Repo.media(next.chatId, next.msgId)?.also { resumeCache[next.key] = it } ?: continue
+            out += UpNext(show, next, media, episodeLabel(next), at.getValue(last.key))
+        }
+        return out.sortedByDescending { it.watchedAt }.take(limit)
+    }
+
+    /** The episode after [last] in the same chat (the same language and release) not watched yet. */
+    fun nextEpisode(show: Show, last: FilmCopy, watched: Set<String>): FilmCopy? {
+        val same = show.episodes.filter { it.chatId == last.chatId }
+            .sortedWith(compareBy({ it.season ?: 0 }, { it.episode ?: 0 }, { it.date }))
+        val i = same.indexOfFirst { it.key == last.key }
+        if (i < 0) return null
+        return same.drop(i + 1).firstOrNull { it.key !in watched && (it.season != last.season || it.episode != last.episode) }
+    }
+
+    fun episodeLabel(c: FilmCopy): String = when {
+        c.season != null && c.episode != null -> "S${c.season} E${c.episode}"
+        c.episode != null -> "Episode ${c.episode}"
+        else -> "Next episode"
     }
 }

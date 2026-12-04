@@ -128,6 +128,51 @@ object Prefs {
     val resumeVideos = bool("resume_videos", true)
     val pip = bool("pip", true)
 
+    // Video player
+    /** Sound language a film starts in when it has several ("" = the film's own first choice). */
+    val audioLang = str("audio_lang", "")
+    /** Subtitle language turned on by itself ("" = only subtitles the file says to show). */
+    val subLang = str("sub_lang", "")
+    /** Subtitle size: 0 small, 1 normal, 2 large, 3 extra large. */
+    val subSize = int("sub_size", 1)
+    /** A dark box behind subtitles, for reading over bright scenes. */
+    val subBox = bool("sub_box", true)
+    /** Swipes and taps on the video: brightness, volume, seeking, 2× while held, pinch to fill. */
+    val videoGestures = bool("video_gestures", true)
+    /** Seconds a double tap skips. */
+    val seekStep = int("seek_step", 10)
+    /** Films turn the screen sideways by themselves. */
+    val autoRotate = bool("auto_rotate", true)
+    /** A video's sound keeps playing when the screen turns off or you leave the app. */
+    val backgroundAudio = bool("background_audio", false)
+
+    // Music player
+    val skipSilence = bool("skip_silence", false)
+    /** Play and pause fade in and out instead of cutting. */
+    val fadePlay = bool("fade_play", true)
+    val eqOn = bool("eq_on", false)
+    /** The equalizer's level for each band, in millibels, comma separated ("" = flat). */
+    val eqBands = str("eq_bands", "")
+    /** Index of the phone's equalizer preset picked, or -1 for your own settings. */
+    val eqPreset = int("eq_preset", -1)
+    /** Bass boost strength, 0 to 1000. */
+    val bassBoost = int("bass_boost", 0)
+    /** Extra loudness, in millibels (0 to 1000). */
+    val loudness = int("loudness", 0)
+
+    // Photos
+    /** Search inside photos: words and things in your photos, read on this phone. */
+    val photoSearch = bool("photo_search", false)
+    /** A photo sent or forwarded to several chats shows once in Gallery. */
+    val showOnce = bool("show_once", false)
+
+    // Updates
+    /** Keeps a copy of each update in a private Telegram channel, used when GitHub can't be reached. */
+    val updateMirror = bool("update_mirror", true)
+    val updateChatId = long("update_chat_id", 0L)
+    /** The build already copied to that channel. */
+    val updateMirrored = int("update_mirrored", 0)
+
     /** The movie languages chosen, Malayalam, Tamil and English when none were chosen. */
     fun langs(): List<String> = movieLangs.value.toList().ifEmpty { listOf("ml", "ta", "en") }
 
@@ -171,5 +216,7 @@ object Prefs {
         galleryChats.value = emptySet()
         musicChats.value = emptySet()
         videoSongChats.value = emptySet()
+        updateChatId.value = 0L
+        updateMirrored.value = 0
     }
 }
