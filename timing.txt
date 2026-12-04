@@ -1,0 +1,1 @@
+Saved tab, 20,000 files on the JVM: first page 35 ms, sort by name 20 ms, search 14 ms

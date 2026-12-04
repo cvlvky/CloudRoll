@@ -1,0 +1,128 @@
+Fetching distribution.
+Downloading https://services.gradle.org/distributions/gradle-9.8.1-bin.zip
+..............10%..............20%...............30%..............40%...............50%..............60%...............70%..............80%...............90%..............100%
+
+Welcome to Gradle 9.8.1!
+
+Here are the highlights of this release:
+ - Java 27 support
+ - Maven mirror settings reuse
+ - Linked problem locations in build output
+
+For more details see https://docs.gradle.org/9.8.1/release-notes.html
+
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.8.1/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preReleaseBuild UP-TO-DATE
+> Task :app:mergeReleaseJniLibFolders
+> Task :app:mergeReleaseNativeLibs
+> Task :app:generateReleaseBuildConfig
+> Task :app:checkReleaseDuplicateClasses
+> Task :app:generateReleaseResources
+> Task :app:packageReleaseResources
+
+> Task :app:stripReleaseDebugSymbols
+Unable to strip the following libraries, packaging them as they are: libandroidx.graphics.path.so, libbrotlicommon.so, libbrotlidec.so, libbrotlienc.so, libface_detector_v2_jni.so, libffmpegJNI.so, libjxl.so, libjxl_cms.so, libjxl_threads.so, libjxlcoder.so, libtdjsonjava.so, libtensorflowlite_jni.so. Run with --info option to learn more.
+
+> Task :app:processReleaseNavigationResources
+> Task :app:extractReleaseNativeSymbolTables
+> Task :app:mergeReleaseNativeDebugMetadata NO-SOURCE
+> Task :app:javaPreCompileRelease
+> Task :app:parseReleaseLocalResources
+> Task :app:mergeReleaseArtProfile
+> Task :app:generateReleaseRFile
+> Task :app:checkReleaseAarMetadata
+> Task :app:mapReleaseSourceSetPaths
+> Task :app:compileReleaseNavigationResources
+> Task :app:createReleaseCompatibleScreenManifests
+> Task :app:extractDeepLinksRelease
+
+> Task :app:processReleaseMainManifest
+/home/runner/work/CloudRoll/CloudRoll/app/src/main/AndroidManifest.xml:108:9-111:45 Warning:
+	meta-data#com.google.mlkit.vision.DEPENDENCIES@android:value was tagged at AndroidManifest.xml:108 to replace other declarations but no other declaration present
+
+> Task :app:processReleaseManifest
+> Task :app:extractProguardFiles
+> Task :app:mergeReleaseStartupProfile
+> Task :app:generateReleaseAssets UP-TO-DATE
+> Task :app:mergeReleaseAssets
+> Task :app:processReleaseManifestForPackage
+> Task :app:extractReleaseVersionControlInfo
+> Task :app:validateSigningRelease
+> Task :app:writeReleaseAppMetadata
+> Task :app:writeReleaseSigningConfigVersions
+> Task :app:mergeReleaseResources
+> Task :app:compressReleaseAssets
+> Task :app:processReleaseResources
+> Task :app:compileReleaseKotlin
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/player/LanStream.kt:229:57 'val allNetworks: Array<(out) Network!>' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/tg/Tg.kt:460:9 'when' is exhaustive so 'else' is redundant here.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/BackupScreen.kt:232:40 'val Icons.Filled.OpenInNew: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.OpenInNew.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/ChatMediaScreen.kt:106:89 'val Icons.Filled.ArrowBack: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ArrowBack.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/ChatMediaScreen.kt:131:59 'val Icons.Filled.OpenInNew: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.OpenInNew.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/ChatsScreen.kt:107:73 'val Icons.Filled.Chat: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Chat.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/ChatsScreen.kt:169:89 'val Icons.Filled.ArrowBack: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ArrowBack.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/EditorScreen.kt:338:41 'val Icons.Filled.RotateRight: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.RotateRight.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/EqualizerScreen.kt:212:36 'val Icons.Filled.VolumeUp: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.VolumeUp.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/GalleryScreen.kt:733:100 'val Icons.Filled.Chat: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Chat.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/HomeScreen.kt:73:31 'val Icons.Filled.Chat: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Chat.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/MediaGrid.kt:290:81 Unnecessary safe call on a non-null receiver of type 'SnapshotStateList<String>'.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/MediaGrid.kt:290:111 Unnecessary safe call on a non-null receiver of type 'SnapshotStateList<String>'.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/MovieScreen.kt:111:89 'val Icons.Filled.ArrowBack: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ArrowBack.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/MovieScreen.kt:144:48 'val Icons.Filled.MenuBook: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.MenuBook.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/MovieScreen.kt:251:27 Unnecessary safe call on a non-null receiver of type 'MovieDetails'.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/MovieScreen.kt:388:89 'val Icons.Filled.ArrowBack: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ArrowBack.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/MusicScreen.kt:188:72 'val Icons.Filled.TrendingUp: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.TrendingUp.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/MusicScreen.kt:299:106 'val Icons.Filled.Chat: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Chat.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/PlayerScreen.kt:192:42 'val Icons.Filled.TextSnippet: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.TextSnippet.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/SavedParts.kt:362:34 Unnecessary safe call on a non-null receiver of type 'TgMedia'.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/SettingsScreen.kt:154:143 'val Icons.Filled.ArrowBack: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ArrowBack.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/SettingsScreen.kt:160:36 'val Icons.Filled.Logout: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Logout.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/SettingsScreen.kt:197:40 'val Icons.Filled.MenuBook: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.MenuBook.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/SetupScreens.kt:149:31 'val Icons.Filled.OpenInNew: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.OpenInNew.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/TrackSheet.kt:50:77 Elvis operator (?:) always returns the left operand of non-nullable type 'String'.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/VideoPage.kt:294:58 'val Icons.Filled.VolumeOff: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.VolumeOff.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/VideoPage.kt:294:86 'val Icons.Filled.VolumeUp: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.VolumeUp.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/ViewerScreen.kt:231:74 'val Icons.Filled.ArrowBack: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ArrowBack.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/ViewerScreen.kt:375:98 'val Icons.Filled.Chat: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Chat.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/ViewerScreen.kt:379:101 'val Icons.Filled.OpenInNew: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.OpenInNew.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/ViewerScreen.kt:479:35 'val Icons.Filled.Chat: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Chat.
+w: file:///home/runner/work/CloudRoll/CloudRoll/app/src/main/java/com/cvlvky/cloudroll/ui/ViewerScreen.kt:490:105 'val Icons.Filled.OpenInNew: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.OpenInNew.
+
+> Task :app:compileReleaseJavaWithJavac
+warning: unknown enum constant MigrationStatus.STRICT
+  reason: class file for kotlin.annotations.jvm.MigrationStatus not found
+1 warning
+
+> Task :app:mergeReleaseGeneratedProguardFiles
+> Task :app:processReleaseJavaRes
+> Task :app:expandReleaseArtProfileWildcards
+> Task :app:mergeReleaseJavaResource
+> Task :app:produceReleaseComposeMapping
+> Task :app:generateReleaseLintVitalReportModel
+> Task :app:reportReleaseComposeMappingErrors
+> Task :app:minifyReleaseWithR8
+> Task :app:lintVitalAnalyzeRelease
+> Task :app:lintVitalReportRelease
+> Task :app:lintVitalRelease
+> Task :app:mergeReleaseComposeMapping
+> Task :app:convertShrunkResourcesToBinaryRelease
+> Task :app:compileReleaseArtProfile
+> Task :app:optimizeReleaseResources
+> Task :app:packageRelease
+> Task :app:createReleaseApkListingFileRedirect
+> Task :app:assembleRelease
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_4-1796405040018.json
+
+[Incubating] Problems report is available at: file:///home/runner/work/CloudRoll/CloudRoll/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.8.1/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 6m 26s
+50 actionable tasks: 50 executed
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.8.1/userguide/configuration_cache_enabling.html
