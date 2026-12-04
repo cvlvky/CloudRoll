@@ -139,6 +139,8 @@ object Prefs {
     val subBox = bool("sub_box", true)
     /** Swipes and taps on the video: brightness, volume, seeking, 2× while held, pinch to fill. */
     val videoGestures = bool("video_gestures", true)
+    /** How fast videos play, in percent (100 = normal speed), as picked in the player. */
+    val videoSpeed = int("video_speed", 100)
     /** Seconds a double tap skips. */
     val seekStep = int("seek_step", 10)
     /** Films turn the screen sideways by themselves. */

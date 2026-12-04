@@ -485,6 +485,7 @@ fun VideoPage(
                 seekTo(saved.position)
                 resumedAt = saved.position
             }
+            setPlaybackSpeed(Prefs.videoSpeed.value / 100f)
             prepare()
             playWhenReady = true
         }
@@ -682,6 +683,12 @@ fun VideoPage(
             modifier = Modifier.fillMaxSize(),
         )
         if (showControls) VideoHudOverlay(hud)
+        if (showControls && !castingHere && !locked) {
+            VideoExtrasRow(
+                player = player,
+                modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 8.dp, end = 12.dp),
+            )
+        }
         if (locked && showControls) {
             AnimatedVisibility(lockButton, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.CenterStart).padding(24.dp)) {
                 FilledTonalButton(onClick = {

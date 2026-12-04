@@ -153,6 +153,16 @@ object TagReader {
 
     private fun ogg(b: ByteArray): Result {
         // The comment header sits in the first pages; read the packets' bytes page by page.
+        val all = oggPages(b)
+        val vorbis = byteArrayOf(3) + "vorbis".toByteArray(Charsets.ISO_8859_1)
+        val opus = "OpusTags".toByteArray(Charsets.ISO_8859_1)
+        findBytes(all, vorbis)?.let { return Result(vorbisComments(all, it + vorbis.size, all.size), true) }
+        findBytes(all, opus)?.let { return Result(vorbisComments(all, it + opus.size, all.size), true) }
+        return Result(null, false)
+    }
+
+    /** The bytes of the first few Ogg pages, joined, so the comment header can be found in them. */
+    private fun oggPages(b: ByteArray): ByteArray {
         val data = java.io.ByteArrayOutputStream()
         var pos = 0
         var pages = 0
@@ -168,21 +178,16 @@ object TagReader {
             pos = start + body
             pages++
         }
-        val all = data.toByteArray()
-        fun find(marker: ByteArray): Int {
-            outer@ for (i in 0..all.size - marker.size) {
-                for (j in marker.indices) if (all[i + j] != marker[j]) continue@outer
-                return i
-            }
-            return -1
+        return data.toByteArray()
+    }
+
+    /** Where [marker] first appears in [b], or null. */
+    private fun findBytes(b: ByteArray, marker: ByteArray): Int? {
+        outer@ for (i in 0..b.size - marker.size) {
+            for (j in marker.indices) if (b[i + j] != marker[j]) continue@outer
+            return i
         }
-        val vorbis = byteArrayOf(3) + "vorbis".toByteArray(Charsets.ISO_8859_1)
-        val opus = "OpusTags".toByteArray(Charsets.ISO_8859_1)
-        val v = find(vorbis)
-        if (v >= 0) return Result(vorbisComments(all, v + vorbis.size, all.size), true)
-        val o = find(opus)
-        if (o >= 0) return Result(vorbisComments(all, o + opus.size, all.size), true)
-        return Result(null, false)
+        return null
     }
 
     // ---- MP4 / M4A: moov › udta › meta › ilst › ©alb ----
@@ -226,5 +231,193 @@ object TagReader {
             pos = end.toInt()
         }
         return null
+    }
+
+    // ---- Lyrics and replay gain, for the player ----
+
+    /**
+     * The words of the song from its own tags ("" when it has none): ID3 USLT, the LYRICS field of
+     * FLAC and Ogg, and MP4's ©lyr. Read from the first bytes of the file, so a tag larger than the
+     * bytes given can hide them.
+     */
+    fun lyrics(bytes: ByteArray): String = when {
+        startsWith(bytes, "ID3") -> id3Frame(bytes, "USLT", "ULT") { b, s, n -> id3Lyrics(b, s, n) }
+        startsWith(bytes, "fLaC") -> flacComment(bytes, "LYRICS", "UNSYNCEDLYRICS")
+        startsWith(bytes, "OggS") -> oggComment(bytes, "LYRICS", "UNSYNCEDLYRICS")
+        bytes.size >= 8 && String(bytes, 4, 4, Charsets.ISO_8859_1) == "ftyp" -> mp4Text(bytes, "\u00a9lyr")
+        else -> ""
+    }
+
+    /**
+     * The replay gain the song asks for, in dB (negative plays it quieter), or null when its tags
+     * carry none. [album] asks for the album's gain rather than the track's.
+     */
+    fun replayGainDb(bytes: ByteArray, album: Boolean = false): Float? {
+        val key = if (album) "REPLAYGAIN_ALBUM_GAIN" else "REPLAYGAIN_TRACK_GAIN"
+        val text = when {
+            startsWith(bytes, "ID3") -> id3Frame(bytes, "TXXX") { b, s, n -> txxxValue(b, s, n, key) }
+            startsWith(bytes, "fLaC") -> flacComment(bytes, key)
+            startsWith(bytes, "OggS") -> oggComment(bytes, key)
+            else -> ""
+        }
+        return gainOf(text)
+    }
+
+    private val gainNumber = Regex("""[-+]?\d+(?:[.,]\d+)?""")
+
+    /** "-7.23 dB" is -7.23; "0.00 dB" is 0. */
+    private fun gainOf(text: String): Float? = gainNumber.find(text)?.value?.replace(',', '.')?.toFloatOrNull()
+
+    /** Walks the ID3v2 frames and decodes the first one whose id is in [ids] with [decode]. */
+    private fun id3Frame(b: ByteArray, vararg ids: String, decode: (ByteArray, Int, Int) -> String): String {
+        if (b.size < 10) return ""
+        val version = u8(b, 3)
+        val flags = u8(b, 5)
+        val tagSize = syncsafe(b, 6)
+        val end = 10 + tagSize
+        var pos = 10
+        if (flags and 0x40 != 0 && version >= 3 && b.size >= 14) {
+            pos += if (version == 4) syncsafe(b, 10) else (be32(b, 10).toInt() + 4)
+        }
+        val idLen = if (version == 2) 3 else 4
+        val headLen = if (version == 2) 6 else 10
+        while (pos + headLen <= minOf(end, b.size)) {
+            val id = String(b, pos, idLen, Charsets.ISO_8859_1)
+            if (id[0] == '\u0000') break
+            val size = when (version) {
+                2 -> (u8(b, pos + 3) shl 16) or (u8(b, pos + 4) shl 8) or u8(b, pos + 5)
+                4 -> syncsafe(b, pos + 4)
+                else -> be32(b, pos + 4).toInt()
+            }
+            val dataStart = pos + headLen
+            if (size <= 0 || dataStart + size > end || dataStart + size > b.size) break
+            if (ids.any { it == id }) {
+                val out = decode(b, dataStart, size)
+                if (out.isNotBlank()) return out
+            }
+            pos = dataStart + size
+        }
+        return ""
+    }
+
+    /** A USLT frame: an encoding byte, three language bytes, the name of the lyrics, then the words. */
+    private fun id3Lyrics(b: ByteArray, start: Int, size: Int): String {
+        if (size < 5) return ""
+        val enc = u8(b, start)
+        val end = start + size
+        val cs = charsetOf(enc)
+        var i = start + 4
+        if (i >= end) return ""
+        val wide = enc == 1 || enc == 2
+        i = if (wide) skipWide(b, i, end) else skipNarrow(b, i, end)
+        i += if (wide) 2 else 1
+        if (i >= end) return ""
+        return String(b, i, end - i, cs).trim()
+    }
+
+    /** A TXXX frame: an encoding byte, the field's name, then its value. */
+    private fun txxxValue(b: ByteArray, start: Int, size: Int, want: String): String {
+        if (size < 3) return ""
+        val enc = u8(b, start)
+        val end = start + size
+        val cs = charsetOf(enc)
+        val wide = enc == 1 || enc == 2
+        var i = start + 1
+        val nameStart = i
+        i = if (wide) skipWide(b, i, end) else skipNarrow(b, i, end)
+        val name = if (i > nameStart) String(b, nameStart, i - nameStart, cs).trim() else ""
+        if (!name.equals(want, true)) return ""
+        i += if (wide) 2 else 1
+        if (i >= end) return ""
+        return String(b, i, end - i, cs).trim()
+    }
+
+    private fun charsetOf(enc: Int): Charset = when (enc) {
+        1 -> Charsets.UTF_16
+        2 -> Charsets.UTF_16BE
+        3 -> Charsets.UTF_8
+        else -> Charsets.ISO_8859_1
+    }
+
+    /** The index just past a single-byte null terminator. */
+    private fun skipNarrow(b: ByteArray, from: Int, until: Int): Int {
+        var i = from
+        while (i < until && b[i] != 0.toByte()) i++
+        return i
+    }
+
+    /** The index just past a two-byte null terminator (UTF-16 text). */
+    private fun skipWide(b: ByteArray, from: Int, until: Int): Int {
+        var i = from
+        while (i + 1 < until && !(b[i] == 0.toByte() && b[i + 1] == 0.toByte())) i += 2
+        return i
+    }
+
+    /** The LYRICS field of a FLAC file's comment block. */
+    private fun flacComment(b: ByteArray, vararg keys: String): String {
+        var pos = 4
+        while (pos + 4 <= b.size) {
+            val header = u8(b, pos)
+            val last = header and 0x80 != 0
+            val type = header and 0x7f
+            val len = (u8(b, pos + 1) shl 16) or (u8(b, pos + 2) shl 8) or u8(b, pos + 3)
+            val start = pos + 4
+            if (type == 4) {
+                if (start + len > b.size) return ""
+                return vorbisValue(b, start, start + len, keys)
+            }
+            if (last) return ""
+            pos = start + len
+        }
+        return ""
+    }
+
+    /** The LYRICS field of an Ogg Vorbis or Opus file's comment header. */
+    private fun oggComment(b: ByteArray, vararg keys: String): String {
+        val all = oggPages(b)
+        val vorbis = byteArrayOf(3) + "vorbis".toByteArray(Charsets.ISO_8859_1)
+        val opus = "OpusTags".toByteArray(Charsets.ISO_8859_1)
+        findBytes(all, vorbis)?.let { return vorbisValue(all, it + vorbis.size, all.size, keys) }
+        findBytes(all, opus)?.let { return vorbisValue(all, it + opus.size, all.size, keys) }
+        return ""
+    }
+
+    /** One value from a Vorbis comment block ("KEY=value"), or "" when the block has no such key. */
+    private fun vorbisValue(b: ByteArray, from: Int, until: Int, keys: Array<out String>): String {
+        var pos = from
+        if (pos + 4 > until) return ""
+        val vendor = le32(b, pos).toInt()
+        pos += 4 + vendor
+        if (pos + 4 > until || vendor < 0) return ""
+        val count = le32(b, pos).toInt()
+        pos += 4
+        repeat(count.coerceAtMost(500)) {
+            if (pos + 4 > until) return ""
+            val len = le32(b, pos).toInt()
+            pos += 4
+            if (len < 0 || pos + len > until) return ""
+            val c = String(b, pos, len, Charsets.UTF_8)
+            pos += len
+            val eq = c.indexOf('=')
+            if (eq > 0 && keys.any { it.equals(c.substring(0, eq), true) }) {
+                val v = c.substring(eq + 1).trim()
+                if (v.isNotEmpty()) return v
+            }
+        }
+        return ""
+    }
+
+    /** A text box of an MP4 file's tags (©lyr and the like). */
+    private fun mp4Text(b: ByteArray, name: String): String {
+        val moov = box(b, 0, b.size, "moov") ?: return ""
+        val udta = box(b, moov.first, moov.second, "udta") ?: return ""
+        val meta = box(b, udta.first, udta.second, "meta") ?: return ""
+        // "meta" is a full box: 4 bytes of version and flags before its children.
+        val ilst = box(b, meta.first + 4, meta.second, "ilst") ?: return ""
+        val item = box(b, ilst.first, ilst.second, name) ?: return ""
+        val data = box(b, item.first, item.second, "data") ?: return ""
+        val from = data.first + 8
+        val end = minOf(data.second, b.size)
+        return if (from < end) String(b, from, end - from, Charsets.UTF_8).trim() else ""
     }
 }

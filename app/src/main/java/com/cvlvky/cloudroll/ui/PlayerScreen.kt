@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.TextSnippet
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -66,11 +67,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cvlvky.cloudroll.data.Prefs
+import com.cvlvky.cloudroll.music.LyricSource
 import com.cvlvky.cloudroll.player.Music
 import com.cvlvky.cloudroll.tg.Tg
 import com.cvlvky.cloudroll.tg.TgMedia
@@ -142,6 +145,9 @@ fun PlayerScreen() {
     var sleepMenu by remember { mutableStateOf(false) }
     var addTo by remember { mutableStateOf(false) }
     var swipe by remember { mutableFloatStateOf(0f) }
+    var lyricsOn by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    val lyricState by LyricSource.state.collectAsState()
     LaunchedEffect(now.active) {
         while (now.active) {
             if (!dragging) {
@@ -153,6 +159,10 @@ fun PlayerScreen() {
     }
     LaunchedEffect(now.active) { if (!now.active) Nav.back() }
     val cur = Music.current()
+    LaunchedEffect(lyricsOn, cur?.key) {
+        val song = cur
+        if (lyricsOn && song != null) LyricSource.load(ctx, song) else LyricSource.forget()
+    }
     val art = rememberArtColour(cur)
     val tint by animateColorAsState(art ?: MaterialTheme.colorScheme.primaryContainer, tween(600), label = "art")
     Box(
@@ -174,6 +184,16 @@ fun PlayerScreen() {
                 navigationIcon = { IconButton(onClick = { Nav.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = {
                     IconButton(onClick = { Nav.go(Screen.Queue) }) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "Up next") }
+                    IconButton(onClick = {
+                        lyricsOn = !lyricsOn
+                        if (!lyricsOn) LyricSource.forget()
+                    }) {
+                        Icon(
+                            Icons.Filled.TextSnippet,
+                            "Lyrics",
+                            tint = if (lyricsOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     IconButton(onClick = { Nav.go(Screen.Equalizer) }) { Icon(Icons.Filled.GraphicEq, "Equalizer") }
                     IconButton(onClick = { Music.stop() }) { Icon(Icons.Filled.Close, "Stop and close") }
                 },
@@ -204,10 +224,12 @@ fun PlayerScreen() {
                             },
                         )
                         .clip(RoundedCornerShape(24.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer),
+                        .background(if (lyricsOn) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.primaryContainer),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (cur?.thumb != null || cur?.mini != null) {
+                    if (lyricsOn) {
+                        LyricsPanel(lyricState, position, Modifier.fillMaxSize().padding(12.dp))
+                    } else if (cur?.thumb != null || cur?.mini != null) {
                         TdImage(cur.thumb, cur.mini, Modifier.fillMaxSize(), target = 600)
                     } else {
                         Icon(Icons.Filled.MusicNote, null, Modifier.size(96.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
