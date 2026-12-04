@@ -188,6 +188,20 @@ class LyricsTest {
     }
 
     @Test
+    fun theAlbumReaderCarriesTheGainToo() {
+        val bytes = id3v23(
+            listOf(
+                "TALB" to (byteArrayOf(3) + "Album".toByteArray()),
+                "TXXX" to txxx("REPLAYGAIN_TRACK_GAIN", "-4.00 dB"),
+            ),
+        )
+        val tags = TagReader.read(bytes).tags
+        assertNotNull(tags)
+        assertEquals("Album", tags!!.album)
+        assertEquals(-4f, tags.gainDb!!, 0.001f)
+    }
+
+    @Test
     fun noReplayGainIsNull() {
         val bytes = id3v23(listOf("TALB" to (byteArrayOf(3) + "Album".toByteArray())))
         assertNull(TagReader.replayGainDb(bytes))

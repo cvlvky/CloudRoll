@@ -67,6 +67,7 @@ class PlaybackService : MediaSessionService() {
             )
         }
         scope.launch { Prefs.skipSilence.flow.collect { player.skipSilenceEnabled = it } }
+        scope.launch { Prefs.replayGain.flow.collect { Music.refreshVolume() } }
         scope.launch {
             combine(Prefs.eqOn.flow, Prefs.eqBands.flow, Prefs.eqPreset.flow, Prefs.bassBoost.flow, Prefs.loudness.flow) { _, _, _, _, _ -> }
                 .collect { AudioFx.apply() }

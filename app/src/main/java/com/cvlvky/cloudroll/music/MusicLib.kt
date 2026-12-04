@@ -40,6 +40,8 @@ data class Song(
     val caption: String = "",
     /** The album from the file's own tags ("" when unknown or not read yet). */
     val album: String = "",
+    /** The gain the file asks for, in dB (0 when it asks for none or its tags haven't been read). */
+    val gainDb: Float = 0f,
 ) {
     val key: String get() = "$chatId:$msgId"
 }
@@ -87,7 +89,7 @@ object MusicLib {
     }
 
     private fun open(context: Context) {
-        helper = object : SQLiteOpenHelper(context.applicationContext, "music.db", null, 1) {
+        helper = object : SQLiteOpenHelper(context.applicationContext, "music.db", null, 2) {
             override fun onConfigure(db: SQLiteDatabase) {
                 runCatching { db.enableWriteAheadLogging() }
             }
@@ -97,7 +99,7 @@ object MusicLib {
                     "CREATE TABLE songs (chat_id INTEGER NOT NULL, msg_id INTEGER NOT NULL, date INTEGER NOT NULL, " +
                         "title TEXT NOT NULL DEFAULT '', artist TEXT NOT NULL DEFAULT '', duration INTEGER NOT NULL DEFAULT 0, " +
                         "grp INTEGER NOT NULL DEFAULT 0, caption TEXT NOT NULL DEFAULT '', album TEXT NOT NULL DEFAULT '', " +
-                        "tags INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (chat_id, msg_id)) WITHOUT ROWID",
+                        "gain REAL NOT NULL DEFAULT 0, tags INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (chat_id, msg_id)) WITHOUT ROWID",
                 )
                 db.execSQL("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
             }
@@ -148,8 +150,21 @@ object MusicLib {
         return added
     }
 
-    fun setAlbum(chatId: Long, msgId: Long, album: String, state: Int) {
-        db.execSQL("UPDATE songs SET album = ?, tags = $state WHERE chat_id = $chatId AND msg_id = $msgId", arrayOf<Any>(album))
+    fun setAlbum(chatId: Long, msgId: Long, album: String, state: Int, gainDb: Float = 0f) {
+        db.execSQL(
+            "UPDATE songs SET album = ?, gain = ?, tags = $state WHERE chat_id = $chatId AND msg_id = $msgId",
+            arrayOf<Any>(album, gainDb),
+        )
+    }
+
+    /** The gain the song's own file asks for, in dB (0 when it asks for none). */
+    fun gainOf(key: String): Float {
+        if (!ready) return 0f
+        val chat = key.substringBefore(':').toLongOrNull() ?: return 0f
+        val msg = key.substringAfter(':', "").toLongOrNull() ?: return 0f
+        return db.rawQuery("SELECT gain FROM songs WHERE chat_id = ? AND msg_id = ?", arrayOf(chat.toString(), msg.toString())).use { c ->
+            if (c.moveToFirst()) c.getFloat(0) else 0f
+        }
     }
 
     fun remove(chatId: Long, msgIds: LongArray) {
@@ -188,9 +203,9 @@ object MusicLib {
             if (hidden.isNotEmpty()) add("chat_id NOT IN (${hidden.joinToString(",")})")
         }.joinToString(" AND ").let { if (it.isEmpty()) "" else "WHERE $it" }
         val out = ArrayList<Song>()
-        db.rawQuery("SELECT chat_id, msg_id, date, title, artist, duration, grp, caption, album FROM songs $where ORDER BY date DESC, msg_id DESC", null).use { c ->
+        db.rawQuery("SELECT chat_id, msg_id, date, title, artist, duration, grp, caption, album, gain FROM songs $where ORDER BY date DESC, msg_id DESC", null).use { c ->
             while (c.moveToNext()) {
-                out += Song(c.getLong(0), c.getLong(1), c.getInt(2), c.getString(3), c.getString(4), c.getInt(5), c.getLong(6), c.getString(7), c.getString(8))
+                out += Song(c.getLong(0), c.getLong(1), c.getInt(2), c.getString(3), c.getString(4), c.getInt(5), c.getLong(6), c.getString(7), c.getString(8), c.getFloat(9))
             }
         }
         return out
@@ -397,7 +412,7 @@ object MusicLib {
                             when {
                                 tags == null -> setAlbum(chat, id, "", 2)
                                 tags.tags != null -> {
-                                    setAlbum(chat, id, tags.tags.album, 1)
+                                    setAlbum(chat, id, tags.tags.album, 1, tags.tags.gainDb ?: 0f)
                                     changed = true
                                 }
                                 else -> setAlbum(chat, id, "", if (tags.complete) 1 else 2)

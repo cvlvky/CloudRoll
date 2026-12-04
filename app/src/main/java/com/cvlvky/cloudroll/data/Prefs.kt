@@ -150,6 +150,8 @@ object Prefs {
 
     // Music player
     val skipSilence = bool("skip_silence", false)
+    /** Evens out the volume: songs whose file asks for a quieter level play quieter. */
+    val replayGain = bool("replay_gain", true)
     /** Play and pause fade in and out instead of cutting. */
     val fadePlay = bool("fade_play", true)
     val eqOn = bool("eq_on", false)

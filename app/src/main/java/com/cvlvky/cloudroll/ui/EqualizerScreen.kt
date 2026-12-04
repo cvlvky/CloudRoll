@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.SurroundSound
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -60,6 +61,7 @@ fun EqualizerScreen() {
     val loud by Prefs.loudness.flow.collectAsState()
     val skip by Prefs.skipSilence.flow.collectAsState()
     val fade by Prefs.fadePlay.flow.collectAsState()
+    val even by Prefs.replayGain.flow.collectAsState()
     val layout by produceState<AudioFx.Layout?>(null) { value = withContext(Dispatchers.Default) { AudioFx.layout(ctx) } }
     val levels = remember { mutableStateListOf<Int>() }
     LaunchedEffect(layout, saved, preset) {
@@ -82,6 +84,7 @@ fun EqualizerScreen() {
         loud = loud,
         skip = skip,
         fade = fade,
+        even = even,
         systemPanel = systemPanel,
         onBack = { Nav.back() },
         onOn = { Prefs.eqOn.value = it },
@@ -96,6 +99,7 @@ fun EqualizerScreen() {
         onLoud = { Prefs.loudness.value = it },
         onSkip = { Prefs.skipSilence.value = it },
         onFade = { Prefs.fadePlay.value = it },
+        onEven = { Prefs.replayGain.value = it },
         onSystemPanel = {
             val i = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL)
                 .putExtra(AudioEffect.EXTRA_AUDIO_SESSION, AudioFx.session)
@@ -118,6 +122,7 @@ fun EqualizerContent(
     loud: Int,
     skip: Boolean,
     fade: Boolean,
+    even: Boolean,
     systemPanel: Boolean,
     onBack: () -> Unit,
     onOn: (Boolean) -> Unit,
@@ -129,6 +134,7 @@ fun EqualizerContent(
     onLoud: (Int) -> Unit,
     onSkip: (Boolean) -> Unit,
     onFade: (Boolean) -> Unit,
+    onEven: (Boolean) -> Unit,
     onSystemPanel: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
@@ -203,6 +209,7 @@ fun EqualizerContent(
             SectionLabel("Playing")
             SwitchRow(Icons.Filled.GraphicEq, "Skip silence", "Jumps over quiet parts, handy for voice messages and talks", skip, onSkip)
             SwitchRow(Icons.Filled.GraphicEq, "Fade when playing and pausing", "Music comes in and goes out gently instead of cutting", fade, onFade)
+            SwitchRow(Icons.Filled.VolumeUp, "Even out the volume", "Loud songs come down to match quiet ones, using the level the song's own file asks for", even, onEven)
             if (systemPanel) {
                 Spacer(Modifier.height(12.dp))
                 OutlinedButton(onClick = onSystemPanel, modifier = Modifier.padding(horizontal = 16.dp)) {
