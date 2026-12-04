@@ -93,14 +93,16 @@ class FilmLibraryTest {
         val show = FilmLibrary.build(
             listOf(
                 FilmRow(-1, 1, 100, 350 * mb, 2_700, "river town s01e01 720p.mkv"),
-                FilmRow(-2, 2, 200, 900 * mb, 2_700, "river.town.s01e01.1080p.mkv"),
+                FilmRow(-1, 2, 200, 900 * mb, 2_700, "river.town.s01e01.1080p.mkv"),
+                // The same episode in another chat (another language) stays.
+                FilmRow(-2, 6, 150, 400 * mb, 2_700, "river town s01e01 telugu 720p.mkv"),
                 FilmRow(-1, 3, 300, 360 * mb, 2_700, "river town s01e02 720p.mkv"),
                 // No episode number: each file stays.
                 FilmRow(-1, 4, 400, 370 * mb, 2_700, "river town season 2 720p.mkv"),
                 FilmRow(-1, 5, 500, 380 * mb, 2_700, "river town season 2 part b 720p.mkv"),
             ),
         ).second.single()
-        assertEquals(listOf(5L, 4L, 3L, 2L), show.episodes.map { it.msgId })
+        assertEquals(listOf(5L, 4L, 3L, 2L, 6L), show.episodes.map { it.msgId })
         assertEquals(500, show.latest)
         assertEquals(2, show.seasons)
     }

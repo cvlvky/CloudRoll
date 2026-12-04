@@ -21,8 +21,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -52,6 +54,8 @@ fun FilmScreen(key: String, show: Boolean) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val state = rememberLazyListState()
+    // One tap at a time: a long series takes a moment to gather.
+    var opening by remember { mutableStateOf(false) }
     // Pictures for the rows on screen (and a few below), however long the series is.
     LaunchedEffect(copies, state) {
         snapshotFlow { state.layoutInfo.visibleItemsInfo.map { it.index } }
@@ -100,11 +104,21 @@ fun FilmScreen(key: String, show: Boolean) {
             itemsIndexed(copies, key = { _, c -> c.key }) { i, c ->
                 Column(Modifier.animateItem()) {
                     CopyRow(c, TileCache[c.key], Tg.chatTitle(c.chatId), copyLabel(c, i)) {
+                        if (opening) return@CopyRow
+                        opening = true
                         scope.launch {
-                            // Every episode, so the next one follows.
-                            val list = TileCache.resolve(copies.map { it.chatId to it.msgId })
-                            val at = list.indexOfFirst { it.key == c.key }
-                            if (at >= 0) openViewer(list, at, playAll = show) else toast(ctx, "This video is no longer in the chat")
+                            try {
+                                // A series plays on through the episodes from the same chat (the same
+                                // language); a film's copies can be swiped through.
+                                val from = if (show) copies.filter { it.chatId == c.chatId } else copies
+                                val list = TileCache.resolve(from.map { it.chatId to it.msgId })
+                                val at = list.indexOfFirst { it.key == c.key }
+                                // Only if this screen is still the one on top (not after Back).
+                                if (Nav.stack.lastOrNull() != Screen.Film(key, show)) return@launch
+                                if (at >= 0) openViewer(list, at, playAll = show) else toast(ctx, "This video is no longer in the chat")
+                            } finally {
+                                opening = false
+                            }
                         }
                     }
                     HorizontalDivider(Modifier.padding(start = 124.dp))

@@ -111,14 +111,15 @@ object FilmLibrary {
                 }
             }
 
-        // Series: each episode once (its best copy), newest first.
+        // Series: each episode once per chat (its best copy there: a chat is usually one language),
+        // newest first.
         val shows = parsed.filter { it.p.isEpisode && episodeLength(it.row.duration, it.row.size) }
             .groupBy { TitleParser.norm(it.p.title) }
             .filterKeys { it.isNotBlank() }
             .map { (norm, list) ->
                 val eps = list.map { copyOf(it.row, it.p) }
                     .distinctBy { it.key }
-                    .groupBy { c -> if (c.episode != null) "${c.season ?: 0}:${c.episode}" else c.key }
+                    .groupBy { c -> if (c.episode != null) "${c.chatId}:${c.season ?: 0}:${c.episode}" else c.key }
                     .values.map { same -> same.sortedWith(bestFirst).first() }
                     .sortedByDescending { it.date }
                 Show(norm, titleCase(list.first().p.title), eps, list.maxOf { it.row.date })

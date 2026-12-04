@@ -98,13 +98,16 @@ object TgMovies {
     /** Signed out or another account: the library goes. */
     fun clearLibrary() {
         synchronized(refreshLock) {
-            generation++
             refreshJob?.cancel()
             refreshJob = null
             again = false
             lastKey = null
         }
-        library.value = Library()
+        // With the builds' own writes, so none lands after this.
+        synchronized(batchLock) {
+            generation++
+            library.value = Library()
+        }
     }
     private val inFlight = Semaphore(4)
 

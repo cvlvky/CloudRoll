@@ -134,6 +134,14 @@ class FaceDbTest {
         assertEquals(listOf(a), FaceDb.people(exclude = listOf(-1002L)).map { it.id })
         assertEquals(listOf(b), FaceDb.people(minPhotos = 1, exclude = listOf(-1001L, -1003L)).map { it.id })
         assertNull(FaceDb.person(a, exclude = listOf(-1001L, -1003L)))
+        // A picture from a hidden chat isn't shown: the best one elsewhere is, or none.
+        val faceIn1 = FaceDb.facesOf(a).first { it.msgId == 1L }
+        val faceIn5 = FaceDb.facesOf(a).first { it.msgId == 5L }
+        FaceDb.markCrop(faceIn5.id)
+        FaceDb.setCover(a, faceIn1.id, 0.9f)
+        assertEquals(faceIn1.id, FaceDb.person(a)?.cover)
+        assertEquals(faceIn5.id, FaceDb.person(a, exclude = listOf(-1001L))?.cover)
+        assertEquals(0L, FaceDb.person(b, exclude = listOf(-1002L))?.cover)
     }
 
     @Test

@@ -299,10 +299,16 @@ object GalleryDb {
         return out
     }
 
-    fun photoCount(chats: Collection<Long>): Int {
-        if (chats.isEmpty()) return 0
-        return db.rawQuery("SELECT COUNT(*) FROM media WHERE type = ${GType.PHOTO} AND chat_id IN (${chats.joinToString(",")})", null)
-            .use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+    fun photoCount(chats: Collection<Long>): Int = photoStamp(chats).first
+
+    /**
+     * How many photos these chats have, and the newest one's date: when either changes, People has
+     * new photos to look at (a count alone stays the same when one photo comes and another goes).
+     */
+    fun photoStamp(chats: Collection<Long>): Pair<Int, Int> {
+        if (chats.isEmpty()) return 0 to 0
+        return db.rawQuery("SELECT COUNT(*), MAX(date) FROM media WHERE type = ${GType.PHOTO} AND chat_id IN (${chats.joinToString(",")})", null)
+            .use { c -> if (c.moveToFirst()) c.getInt(0) to (if (c.isNull(1)) 0 else c.getInt(1)) else 0 to 0 }
     }
 
     // ---- Films and series (the Movies tab) ----

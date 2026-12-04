@@ -51,7 +51,9 @@ fun filmBadge(f: Film): String? =
 
 /** "12 episodes · 2 seasons". */
 fun showLine(s: Show): String {
-    val eps = if (s.episodes.size == 1) "1 episode" else "${s.episodes.size} episodes"
+    // The same episode from two chats (two languages, say) counts once.
+    val n = s.episodes.distinctBy { if (it.episode != null) "${it.season ?: 0}:${it.episode}" else it.key }.size
+    val eps = if (n == 1) "1 episode" else "$n episodes"
     return if (s.seasons > 1) "$eps · ${s.seasons} seasons" else eps
 }
 

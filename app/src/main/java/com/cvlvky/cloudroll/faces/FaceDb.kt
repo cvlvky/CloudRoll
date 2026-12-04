@@ -202,8 +202,16 @@ object FaceDb {
      */
     fun people(minPhotos: Int = 2, includeHidden: Boolean = true, exclude: Collection<Long> = emptyList()): List<Person> {
         val out = ArrayList<Person>()
+        // The picture too must come from a chat that is shown: the one chosen, else the best other.
+        val cover = if (exclude.isEmpty()) {
+            "p.cover"
+        } else {
+            val ids = exclude.joinToString(",")
+            "COALESCE((SELECT c.id FROM faces c WHERE c.id = p.cover AND c.chat_id NOT IN ($ids)), " +
+                "(SELECT c.id FROM faces c WHERE c.person = p.id AND c.crop = 1 AND c.chat_id NOT IN ($ids) ORDER BY c.quality DESC LIMIT 1), 0)"
+        }
         db.rawQuery(
-            "SELECT p.id, p.name, p.hidden, COUNT(DISTINCT f.chat_id || ':' || f.msg_id) AS n, p.cover FROM people p " +
+            "SELECT p.id, p.name, p.hidden, COUNT(DISTINCT f.chat_id || ':' || f.msg_id) AS n, $cover FROM people p " +
                 "JOIN faces f ON f.person = p.id WHERE 1 = 1${notIn(exclude)} GROUP BY p.id HAVING n >= $minPhotos " +
                 "ORDER BY (p.name = '') ASC, n DESC, p.id ASC",
             null,

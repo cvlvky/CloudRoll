@@ -53,6 +53,8 @@ class MediaTabsLogicTest {
         assertEquals(null, filmBadge(film.copy(copies = listOf(copy.copy(quality = null)))))
         val show = Show("river town", "River Town", listOf(copy.copy(season = 1, episode = 2), copy.copy(msgId = 3, season = 2, episode = 1)), 100)
         assertEquals("2 episodes · 2 seasons", showLine(show))
+        // The same episode from another chat counts once.
+        assertEquals("2 episodes · 2 seasons", showLine(show.copy(episodes = show.episodes + copy.copy(chatId = -9, season = 1, episode = 2))))
         assertEquals("S1 E2 · 1080p", copyLabel(copy.copy(season = 1, episode = 2), 0))
         assertEquals("Copy 3", copyLabel(copy.copy(quality = null), 2))
         assertEquals("Episode 4", copyLabel(copy.copy(quality = null, episode = 4), 0))

@@ -8,7 +8,6 @@ import android.os.BatteryManager
 import android.util.Log
 import com.cvlvky.cloudroll.data.Prefs
 import com.cvlvky.cloudroll.gallery.GalleryDb
-import com.cvlvky.cloudroll.gallery.IndexSync
 import com.cvlvky.cloudroll.tg.ChatKind
 import com.cvlvky.cloudroll.tg.Tg
 import dev.g000sha256.tdl.TdlResult
@@ -26,7 +25,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -101,6 +99,15 @@ object FaceScan {
     /** True when every photo has been looked at and the scan only waits for new ones. */
     @Volatile
     private var idle = false
+
+    /**
+     * People who got faces since the last joining pass: only they can have become alike. Kept between
+     * scans (one ends whenever the app closes); used by one scan at a time.
+     */
+    private val touched = HashSet<Long>()
+
+    /** Deleted messages with faces, waiting for the scan to tidy them between photos. */
+    private val pendingDeletes = java.util.concurrent.ConcurrentLinkedQueue<Pair<Long, LongArray>>()
 
     fun init(context: Context) {
         appContext = context.applicationContext
@@ -220,7 +227,8 @@ object FaceScan {
                 if (prev?.isActive == true) return@withLock
                 // A scan that was just stopped may still be finishing its last photo: never two at once.
                 prev?.join()
-                if (Prefs.faceGroups.value) job = scope.launch { run() }
+                // The app may have closed while this waited.
+                if (Prefs.faceGroups.value && (inFront || inJob)) job = scope.launch { run() }
             }
         }
     }
@@ -254,7 +262,6 @@ object FaceScan {
 
     /** Why not to look now, or null. */
     private fun reasonToWait(): String? = when {
-        !inFront && !inJob -> "Paused while CloudRoll is closed"
         Tg.client == null -> "Waiting for Telegram"
         batteryLow() -> "Paused while the battery is low"
         metered() && !Prefs.faceMobile.value && !mobileThisTime -> "Waiting for Wi-Fi"
@@ -279,9 +286,24 @@ object FaceScan {
     private fun loadCentres(): MutableList<Centre> =
         FaceDb.sums().map { Centre(it.id, it.sum, it.count, it.named, it.locked, it.hidden) }.toMutableList()
 
+    /** True while there is a reason to look: CloudRoll on screen, or the charging job's turn. */
+    private fun wanted(): Boolean = inFront || inJob
+
+    /** Applies deleted messages that were waiting; true when people changed. */
+    private fun drainDeletes(): Boolean {
+        var any = false
+        while (true) {
+            val (chat, ids) = pendingDeletes.poll() ?: break
+            runCatching { FaceDb.removeMessages(chat, ids).forEach { coverFile(it).delete() } }
+            any = true
+        }
+        return any
+    }
+
     private suspend fun run() {
         // Just opened: Telegram may still be signing in.
         if (withTimeoutOrNull(60_000) { while (!usable()) delay(1_000) } == null) return
+        _state.update { it.copy(error = null) }
         Tg.loadArchivedChats()
         val engine = withContext(Dispatchers.IO) { runCatching { FaceEngine(appContext) } }.getOrElse { e ->
             Log.w(TAG, "Face finder failed to start", e)
@@ -290,47 +312,69 @@ object FaceScan {
         }
         idle = false
         try {
-            var centres = withContext(Dispatchers.IO) { loadCentres() }
+            var centres = withContext(Dispatchers.IO) {
+                if (drainDeletes()) bump()
+                loadCentres()
+            }
             var cursor = TOP
             var chats = emptySet<Long>()
             var total = 0
+            var newest = 0
             var looked = 0
             var faces = 0
             var failures = 0
-            // People who got faces since the last joining pass: only they can have become alike.
-            val touched = HashSet<Long>()
-            while (currentCoroutineContext().isActive) {
+            // Photos put off on this walk (Telegram busy, a slow download): walk again for them, a few times.
+            var putOff = false
+            var retries = 0
+            while (currentCoroutineContext().isActive && wanted()) {
                 if (!usable() || !Prefs.faceGroups.value) break
                 if (cursor == TOP) {
                     // A walk from the newest photo: what to look at and the numbers, once per walk.
                     chats = chatsInScope()
-                    total = withContext(Dispatchers.IO) { GalleryDb.photoCount(chats) }
+                    val stamp = withContext(Dispatchers.IO) { GalleryDb.photoStamp(chats) }
+                    total = stamp.first
+                    newest = stamp.second
                     looked = withContext(Dispatchers.IO) { FaceDb.scannedCount() }.coerceAtMost(total)
                     faces = withContext(Dispatchers.IO) { FaceDb.faceCount() }
+                    putOff = false
                 }
                 val wait = reasonToWait()
                 if (wait != null) {
                     _state.value = State(false, looked, total, faces, wait)
+                    if (pendingDeletes.isNotEmpty()) {
+                        centres = withContext(Dispatchers.IO) {
+                            drainDeletes()
+                            loadCentres()
+                        }
+                        bump()
+                    }
                     delay(30_000)
                     continue
                 }
                 // The next photos not looked at yet, newest first.
                 val page = withContext(Dispatchers.IO) { GalleryDb.photosBefore(chats, cursor.first, cursor.second, 120) }
                 if (page.isEmpty()) {
-                    // Reached the oldest: rest until the number of photos changes (new ones indexed),
-                    // walking again at most every two minutes.
+                    // Reached the oldest. Everyone is compared once per walk (that also catches up
+                    // after the app was closed part way); then it rests until there are new photos.
                     _state.value = State(false, looked, total, faces, null)
-                    if (touched.isNotEmpty()) {
-                        centres = mergePass(centres, touched)
-                        touched.clear()
-                    }
+                    centres = mergePass(centres, null)
                     idle = true
-                    while (currentCoroutineContext().isActive) {
-                        val v = IndexSync.version.value
-                        withTimeoutOrNull(10 * 60_000L) { IndexSync.version.first { it != v } }
-                        delay(2 * 60_000L)
-                        val now = withContext(Dispatchers.IO) { GalleryDb.photoCount(chatsInScope()) }
-                        if (now != total) break
+                    var lastCheck = System.currentTimeMillis()
+                    while (currentCoroutineContext().isActive && wanted()) {
+                        delay(30_000)
+                        if (withContext(Dispatchers.IO) { drainDeletes() }) {
+                            centres = withContext(Dispatchers.IO) { loadCentres() }
+                            bump()
+                        }
+                        // At most every two minutes: new or deleted photos, or ones put off earlier.
+                        if (System.currentTimeMillis() - lastCheck < 2 * 60_000L) continue
+                        lastCheck = System.currentTimeMillis()
+                        if (putOff && retries < 3) {
+                            retries++
+                            break
+                        }
+                        val stamp = withContext(Dispatchers.IO) { GalleryDb.photoStamp(chatsInScope()) }
+                        if (stamp.first != total || stamp.second != newest) break
                     }
                     idle = false
                     cursor = TOP
@@ -343,18 +387,27 @@ object FaceScan {
                 var changed = false
                 var pausedAt: Triple<Long, Long, Int>? = null
                 for (item in todo) {
-                    if (!currentCoroutineContext().isActive) break
+                    if (!currentCoroutineContext().isActive || !wanted()) break
                     if (reasonToWait() != null) {
                         pausedAt = item
                         break
                     }
+                    if (pendingDeletes.isNotEmpty()) {
+                        centres = withContext(Dispatchers.IO) {
+                            drainDeletes()
+                            loadCentres()
+                        }
+                        changed = true
+                    }
                     _state.value = State(true, looked, total, faces, null)
                     try {
                         val before = touched.size
-                        if (look(engine, centres, item.first, item.second, item.third, touched)) {
+                        if (look(engine, centres, item.first, item.second, item.third)) {
                             looked++
                             changed = true
                             if (touched.size > before) faces++
+                        } else {
+                            putOff = true
                         }
                         failures = 0
                         // A short rest between photos keeps the app smooth while it works.
@@ -363,6 +416,7 @@ object FaceScan {
                         throw e
                     } catch (e: Exception) {
                         Log.w(TAG, "A photo couldn't be looked at", e)
+                        putOff = true
                         // The people in memory may be ahead of what was saved: read them again.
                         centres = withContext(Dispatchers.IO) { loadCentres() }
                         if (++failures >= 10) {
@@ -374,10 +428,7 @@ object FaceScan {
                 }
                 // Carry on after the last photo of the page, or from the one that was paused on.
                 cursor = pausedAt?.let { it.third to it.second + 1 } ?: page.last().let { it.third to it.second }
-                if (touched.size >= 40) {
-                    centres = mergePass(centres, touched)
-                    touched.clear()
-                }
+                if (touched.size >= 40) centres = mergePass(centres, touched)
                 if (changed) bump()
             }
         } finally {
@@ -395,7 +446,7 @@ object FaceScan {
      * Looks at one photo. True when it is done with (saved, with or without faces); false when it
      * should be tried again on a later walk (Telegram busy, the photo didn't arrive).
      */
-    private suspend fun look(engine: FaceEngine, centres: MutableList<Centre>, chat: Long, msg: Long, date: Int, touched: MutableSet<Long>): Boolean {
+    private suspend fun look(engine: FaceEngine, centres: MutableList<Centre>, chat: Long, msg: Long, date: Int): Boolean {
         val c = Tg.client ?: return false
         val photo = when (val r = c.getMessage(chatId = chat, messageId = msg)) {
             is TdlResult.Success -> (r.result.content as? MessagePhoto)?.photo
@@ -422,7 +473,7 @@ object FaceScan {
             // finding may still be reading it.
             val found = engine.analyze(bitmap)
             try {
-                withContext(Dispatchers.IO) { savePeople(centres, chat, msg, date, found, touched) }
+                withContext(Dispatchers.IO) { savePeople(centres, chat, msg, date, found) }
             } finally {
                 found.forEach { it.picture.recycle() }
             }
@@ -446,7 +497,7 @@ object FaceScan {
     }
 
     /** Gives each face a person (or a new one) and saves the photo's faces, all in one go. */
-    private fun savePeople(centres: MutableList<Centre>, chat: Long, msg: Long, date: Int, found: List<FoundFace>, touched: MutableSet<Long>) {
+    private fun savePeople(centres: MutableList<Centre>, chat: Long, msg: Long, date: Int, found: List<FoundFace>) {
         if (found.isEmpty()) {
             FaceDb.savePhoto(chat, msg, date, emptyList())
             return
@@ -495,17 +546,19 @@ object FaceScan {
 
     /**
      * Joins people found apart who are clearly one: never two you named, never ones you hid or took
-     * out by hand, and only where someone in [touched] got new faces since the last pass.
+     * out by hand. With [only], just pairs with someone in it (people who got faces lately); null
+     * compares everyone.
      */
-    private suspend fun mergePass(centres: List<Centre>, touched: Set<Long>): MutableList<Centre> = withContext(Dispatchers.IO) {
+    private suspend fun mergePass(centres: List<Centre>, only: Set<Long>?): MutableList<Centre> = withContext(Dispatchers.IO) {
         val eligible = centres.filter { it.count >= 2 }
         val pairs = FaceMath.mergePairs(
             eligible.map { it.id to it.sum },
             named = eligible.filter { it.named }.mapTo(HashSet()) { it.id },
             locked = eligible.filter { it.locked || it.hidden }.mapTo(HashSet()) { it.id },
-            only = touched,
+            only = only?.toSet(),
         )
         for ((into, from) in pairs) runCatching { FaceDb.merge(into, from) }
+        touched.clear()
         if (pairs.isNotEmpty()) bump()
         loadCentres()
     }
@@ -529,10 +582,11 @@ object FaceScan {
         if (!::appContext.isInitialized || messageIds.isEmpty() || !FaceDb.ready) return
         scope.launch {
             val hadFaces = withContext(Dispatchers.IO) { runCatching { FaceDb.hasFaces(chatId, messageIds) }.getOrDefault(false) }
-            if (hadFaces) {
-                change { FaceDb.removeMessages(chatId, messageIds).forEach { coverFile(it).delete() } }
-            } else {
-                withContext(Dispatchers.IO) { runCatching { FaceDb.forgetScanned(chatId, messageIds) } }
+            when {
+                !hadFaces -> withContext(Dispatchers.IO) { runCatching { FaceDb.forgetScanned(chatId, messageIds) } }
+                // A scan is on: it tidies them between photos instead of starting over.
+                job?.isActive == true -> pendingDeletes += chatId to messageIds
+                else -> change { FaceDb.removeMessages(chatId, messageIds).forEach { coverFile(it).delete() } }
             }
         }
     }

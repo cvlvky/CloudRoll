@@ -9,7 +9,9 @@ import com.cvlvky.cloudroll.tg.Page
 import com.cvlvky.cloudroll.tg.Repo
 import com.cvlvky.cloudroll.tg.Tg
 import com.cvlvky.cloudroll.tg.TgMedia
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -35,22 +37,31 @@ class Feed(private val loader: suspend (cursor: String) -> Page) {
         if (loading || done) return
         loading = true
         error = null
-        job = UiScope.launch {
+        // Started only once it is the feed's current load: a load replaced by refresh() then leaves
+        // the feed alone when it ends (no "loading" switched off early, no "cancelled" error shown).
+        val load = UiScope.launch(start = CoroutineStart.LAZY) {
+            val self = coroutineContext[Job]
             try {
                 val page = loader(cursor)
                 page.items.forEach { if (seen.add(it.key)) items.add(it) }
                 cursor = page.next.orEmpty()
                 if (page.next == null) done = true
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                error = e.message?.let { Tg.humanize(it) } ?: "Could not load"
+                if (job === self) error = e.message?.let { Tg.humanize(it) } ?: "Could not load"
             } finally {
-                loading = false
+                if (job === self) loading = false
             }
         }
+        job = load
+        load.start()
     }
 
+    /** Reads the list again from the newest. */
     fun refresh() {
         job?.cancel()
+        job = null
         items.clear()
         seen.clear()
         cursor = ""
