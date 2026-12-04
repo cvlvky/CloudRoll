@@ -1,6 +1,8 @@
 package com.cvlvky.cloudroll.ui
 
+import android.app.Application
 import androidx.media3.common.C
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.media3.common.Format
 import com.cvlvky.cloudroll.movies.FilmCopy
 import com.cvlvky.cloudroll.movies.Show
@@ -12,10 +14,14 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
 import java.time.LocalDate
 import java.time.ZoneId
 
 /** The small rules behind the new video, music, photo and update features, with made-up values. */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [35], application = Application::class)
 class NewFeaturesLogicTest {
 
     @Test

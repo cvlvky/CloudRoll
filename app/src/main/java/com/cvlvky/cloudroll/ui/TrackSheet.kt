@@ -78,7 +78,7 @@ fun trackLabel(f: Format, number: Int, audio: Boolean): String {
 data class TrackChoice(val label: String, val note: String?, val selected: Boolean, val enabled: Boolean, val pick: () -> Unit)
 
 /** Sound tracks, subtitles (inside the file, or files from the chat) and how subtitles look. */
-@OptIn(UnstableApi::class, ExperimentalMaterial3Api::class)
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TrackSheet(player: Player, onFindFiles: () -> Unit, onDismiss: () -> Unit) {
     var tracks by remember(player) { mutableStateOf(player.currentTracks) }
