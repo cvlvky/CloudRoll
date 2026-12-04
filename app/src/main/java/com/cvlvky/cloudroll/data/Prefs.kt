@@ -102,6 +102,19 @@ object Prefs {
     val indexOwner = long("index_owner", 0L)
     val starred = strings("starred")
 
+    /** People: faces in your photos are found and grouped, on this phone. */
+    val faceGroups = bool("face_groups", false)
+    /** People may download photos on mobile data too (normally Wi-Fi only). */
+    val faceMobile = bool("face_mobile", false)
+    /** People looks at channels' photos too (normally chats, groups and Saved Messages). */
+    val faceChannels = bool("face_channels", false)
+
+    /** Music shows songs from these chats only (empty: every chat). */
+    val musicChats = strings("music_chats")
+    /** Video songs shows videos from these chats. */
+    val videoSongChats = strings("video_song_chats")
+    val videoSongSort = int("video_song_sort", 0)
+
     // Saved tab
     val savedSort = int("saved_sort", 0)
     val savedGrid = bool("saved_grid", false)
@@ -156,5 +169,7 @@ object Prefs {
         hiddenChats.value = emptySet()
         starred.value = emptySet()
         galleryChats.value = emptySet()
+        musicChats.value = emptySet()
+        videoSongChats.value = emptySet()
     }
 }

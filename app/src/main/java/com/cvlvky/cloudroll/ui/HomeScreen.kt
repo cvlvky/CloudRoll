@@ -1,6 +1,13 @@
 package com.cvlvky.cloudroll.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -11,12 +18,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.MusicVideo
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
@@ -24,6 +34,7 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -47,6 +58,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.cvlvky.cloudroll.player.Music
 import kotlinx.coroutines.delay
 
@@ -56,11 +68,12 @@ private val tabs = listOf(
     Tab("Gallery", Icons.Filled.PhotoLibrary),
     Tab("Saved", Icons.Filled.Bookmark),
     Tab("Movies", Icons.Filled.Movie),
-    Tab("Chats", Icons.Filled.Chat),
+    Tab("Video songs", Icons.Filled.MusicVideo),
     Tab("Music", Icons.Filled.LibraryMusic),
+    Tab("Chats", Icons.Filled.Chat),
 )
 
-/** The signed-in app: the five tabs, with screens opened on top of them. */
+/** The signed-in app: the six tabs, with screens opened on top of them. */
 @Composable
 fun MainApp() {
     val holder = rememberSaveableStateHolder()
@@ -73,13 +86,30 @@ fun MainApp() {
             Nav.go(it)
         }
     }
-    Box(Modifier.fillMaxSize()) {
-        if (top == null) {
+    // Screens slide in from the side and back out; photos and videos fade in and out.
+    AnimatedContent(
+        targetState = Nav.stack.size to top,
+        transitionSpec = {
+            val pushing = targetState.first > initialState.first
+            val viewer = targetState.second is Screen.Viewer || initialState.second is Screen.Viewer
+            when {
+                viewer -> fadeIn(tween(200)) togetherWith fadeOut(tween(160))
+                pushing -> (slideInHorizontally(tween(260)) { it / 5 } + fadeIn(tween(220))) togetherWith
+                    (slideOutHorizontally(tween(260)) { -it / 10 } + fadeOut(tween(180)))
+                else -> (slideInHorizontally(tween(260)) { -it / 10 } + fadeIn(tween(220))) togetherWith
+                    (slideOutHorizontally(tween(260)) { it / 5 } + fadeOut(tween(180)))
+            }
+        },
+        contentKey = { it.second?.key ?: "home" },
+        modifier = Modifier.fillMaxSize(),
+        label = "screens",
+    ) { (_, screen) ->
+        if (screen == null) {
             holder.SaveableStateProvider("home") { HomeTabs() }
         } else {
-            holder.SaveableStateProvider(top.key) {
+            holder.SaveableStateProvider(screen.key) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    when (top) {
+                    when (val top = screen) {
                         is Screen.ChatMedia -> ChatMediaScreen(top.chatId, top.start)
                         is Screen.Viewer -> ViewerScreen(top.listId, top.index)
                         Screen.Player -> PlayerScreen()
@@ -91,6 +121,8 @@ fun MainApp() {
                         is Screen.MediaSearch -> MediaSearchScreen(top.query)
                         Screen.Downloads -> DownloadsScreen()
                         Screen.Backup -> BackupScreen(asScreen = true)
+                        is Screen.Film -> FilmScreen(top.filmKey, top.show)
+                        is Screen.Person -> PersonScreen(top.id)
                     }
                 }
             }
@@ -106,29 +138,54 @@ private fun HomeTabs() {
         bottomBar = {
             Column {
                 MiniPlayer()
-                NavigationBar {
-                    tabs.forEachIndexed { i, t ->
-                        NavigationBarItem(
-                            selected = tab == i,
-                            onClick = { tab = i },
-                            icon = { Icon(t.icon, contentDescription = t.label) },
-                            label = { Text(t.label) },
-                        )
-                    }
-                }
+                HomeBar(tab) { tab = it }
             }
         },
     ) { padding ->
-        Box(Modifier.padding(padding).fillMaxSize()) {
-            holder.SaveableStateProvider("tab$tab") {
-                when (tab) {
+        // Tabs fade through each other instead of jumping.
+        AnimatedContent(
+            targetState = tab,
+            transitionSpec = { fadeIn(tween(220, delayMillis = 60)) togetherWith fadeOut(tween(90)) },
+            modifier = Modifier.padding(padding).fillMaxSize(),
+            label = "tab",
+        ) { shown ->
+            holder.SaveableStateProvider("tab$shown") {
+                when (shown) {
                     0 -> GalleryScreen()
                     1 -> SavedScreen()
                     2 -> MoviesScreen()
-                    3 -> ChatsScreen()
-                    else -> MusicScreen()
+                    3 -> VideoSongsScreen()
+                    4 -> MusicScreen()
+                    else -> ChatsScreen()
                 }
             }
+        }
+    }
+}
+
+/** The six tabs along the bottom, with labels small enough to fit "Video songs". */
+@Composable
+fun HomeBar(tab: Int, onTab: (Int) -> Unit) {
+    NavigationBar {
+        tabs.forEachIndexed { i, t ->
+            NavigationBarItem(
+                selected = tab == i,
+                onClick = { onTab(i) },
+                icon = { Icon(t.icon, contentDescription = t.label) },
+                label = {
+                    // "Video songs" is the longest: on a narrow phone or with big text it gets a
+                    // little smaller instead of being cut off.
+                    val color = LocalContentColor.current
+                    BasicText(
+                        t.label,
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                        maxLines = 1,
+                        softWrap = false,
+                        color = { color },
+                        autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 11.sp, stepSize = 0.5.sp),
+                    )
+                },
+            )
         }
     }
 }

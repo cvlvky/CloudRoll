@@ -20,10 +20,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
@@ -50,6 +52,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -65,6 +68,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -72,6 +76,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import com.cvlvky.cloudroll.data.Prefs
+import com.cvlvky.cloudroll.gallery.KindCounts
 import com.cvlvky.cloudroll.player.Music
 import com.cvlvky.cloudroll.tg.MediaFilter
 import com.cvlvky.cloudroll.tg.Repo
@@ -93,9 +98,13 @@ fun MusicScreen() {
     var query by rememberSaveable { mutableStateOf("") }
     val favourites by Prefs.favourites.flow.collectAsState()
     val now by Music.state.collectAsState()
+    val chosen = rememberChosen(Prefs.musicChats)
+    var choosing by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxSize()) {
+    val bar = TopAppBarDefaults.enterAlwaysScrollBehavior()
+    Column(Modifier.fillMaxSize().nestedScroll(bar.nestedScrollConnection)) {
         TopAppBar(
+            scrollBehavior = bar,
             title = {
                 if (searching) {
                     OutlinedTextField(
@@ -127,6 +136,8 @@ fun MusicScreen() {
             Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            // Which chats the songs come from: every chat, or the groups and channels you tick.
+            ChatsChip(chosenLabel(chosen, "All chats"), chosen.isNotEmpty()) { choosing = true }
             MusicView.entries.forEach { v ->
                 FilterChip(selected = v == view, onClick = { viewName = v.name }, label = { Text(v.label) })
             }
@@ -134,15 +145,19 @@ fun MusicScreen() {
         when (view) {
             MusicView.FAVOURITES -> FavouritesList(favourites, now.key)
             else -> {
-                val feed = remember(view, query) { Feeds.all(if (view == MusicView.VOICE) MediaFilter.VOICE else MediaFilter.MUSIC, query) }
-                TrackList(feed, now.key, favourites)
+                val filter = if (view == MusicView.VOICE) MediaFilter.VOICE else MediaFilter.MUSIC
+                val feed = remember(view, query, chosen) {
+                    if (chosen.isEmpty()) Feeds.all(filter, query) else ChatFeeds.of(chosen, listOf(filter), query)
+                }
+                TrackList(feed, now.key, favourites, limited = chosen.isNotEmpty())
             }
         }
     }
+    if (choosing) KindChooserSheet(Prefs.musicChats, KindCounts.songs, ChooserWords.Music) { choosing = false }
 }
 
 @Composable
-private fun TrackList(feed: Feed, playingKey: String, favourites: Set<String>) {
+private fun TrackList(feed: Feed, playingKey: String, favourites: Set<String>, limited: Boolean = false) {
     val ctx = LocalContext.current
     val state = rememberLazyListState()
     LaunchedEffect(feed) { if (feed.items.isEmpty()) feed.loadMore() }
@@ -177,8 +192,12 @@ private fun TrackList(feed: Feed, playingKey: String, favourites: Set<String>) {
                 feed.error != null -> EmptyState(Icons.Filled.Refresh, "Couldn't load", feed.error.orEmpty(), action = "Try again") { feed.loadMore() }
                 feed.done && feed.items.isEmpty() -> EmptyState(
                     Icons.Filled.LibraryMusic,
-                    "No music yet",
-                    "Songs sent in your chats and channels show up here. Join a music channel in Telegram, or send songs to Saved Messages.",
+                    if (limited) "No songs in these chats" else "No music yet",
+                    if (limited) {
+                        "The chats you ticked have no songs here. Tap the chats chip to pick others, or choose All chats."
+                    } else {
+                        "Songs sent in your chats and channels show up here. Join a music channel in Telegram, or send songs to Saved Messages."
+                    },
                 )
             }
         }

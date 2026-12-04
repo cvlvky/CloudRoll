@@ -50,6 +50,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -68,6 +69,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -315,8 +317,9 @@ fun SavedScreen() {
         }
     }
 
+    val bar = TopAppBarDefaults.enterAlwaysScrollBehavior()
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().nestedScroll(bar.nestedScrollConnection)) {
             when {
                 selection.isNotEmpty() -> TopAppBar(
                     navigationIcon = { IconButton(onClick = { selection.clear() }) { Icon(Icons.Filled.Close, "Clear selection") } },
@@ -368,6 +371,7 @@ fun SavedScreen() {
                     },
                 )
                 searching -> TopAppBar(
+                    scrollBehavior = bar,
                     navigationIcon = {
                         IconButton(onClick = {
                             searching = false
@@ -389,6 +393,7 @@ fun SavedScreen() {
                     },
                 )
                 place != null -> TopAppBar(
+                    scrollBehavior = bar,
                     navigationIcon = {
                         IconButton(onClick = {
                             placeRaw = ""
@@ -459,6 +464,7 @@ fun SavedScreen() {
                     },
                 )
                 else -> TopAppBar(
+                    scrollBehavior = bar,
                     title = { Text("Saved") },
                     actions = {
                         IconButton(onClick = { searching = true }) { Icon(Icons.Filled.Search, "Search") }

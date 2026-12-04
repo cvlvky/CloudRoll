@@ -32,6 +32,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -42,6 +43,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -82,8 +84,9 @@ fun ChatsScreen() {
             .filter { query.isBlank() || Tg.chatTitle(it.id).contains(query.trim(), ignoreCase = true) }
             .sortedWith(compareByDescending<ChatInfo> { Tg.isSavedMessages(it) }.thenByDescending { it.order })
     }
-    Column(Modifier.fillMaxSize()) {
-        TopAppBar(title = { Text("Chats") }, actions = { SettingsAction() })
+    val bar = TopAppBarDefaults.enterAlwaysScrollBehavior()
+    Column(Modifier.fillMaxSize().nestedScroll(bar.nestedScrollConnection)) {
+        TopAppBar(title = { Text("Chats") }, actions = { SettingsAction() }, scrollBehavior = bar)
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },

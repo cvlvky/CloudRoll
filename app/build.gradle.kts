@@ -83,6 +83,11 @@ android {
         }
     }
 
+    // The face model is read straight from the APK, so it must not be compressed.
+    androidResources {
+        noCompress += "tflite"
+    }
+
     dependenciesInfo {
         includeInApk = false
         includeInBundle = false
@@ -133,6 +138,10 @@ dependencies {
     // Installs the ahead-of-time profiles that Compose and the other libraries ship, so a sideloaded
     // APK starts and scrolls faster from the first days, not only after Android's own learning.
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
+
+    // People: faces found on the phone (ML Kit, bundled model) and told apart (MobileFaceNet on TensorFlow Lite).
+    implementation("com.google.mlkit:face-detection:16.1.7")
+    implementation("org.tensorflow:tensorflow-lite:2.16.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.16.1")

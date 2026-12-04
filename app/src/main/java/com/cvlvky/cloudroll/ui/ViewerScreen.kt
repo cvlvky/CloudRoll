@@ -58,6 +58,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -121,6 +122,7 @@ import kotlin.math.abs
 @Composable
 fun ViewerScreen(listId: Int, start: Int) {
     val list = remember(listId) { ViewerLists.get(listId) }
+    val playAll = remember(listId) { ViewerLists.playsAll(listId) }
     if (list.isEmpty()) {
         LaunchedEffect(Unit) { Nav.back() }
         return
@@ -143,9 +145,14 @@ fun ViewerScreen(listId: Int, start: Int) {
         val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
         controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller?.hide(WindowInsetsCompat.Type.systemBars())
+        ViewerBars.open++
         onDispose {
-            controller?.show(WindowInsetsCompat.Type.systemBars())
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            // Screens overlap while they slide: the bars come back only when the last viewer closes.
+            if (--ViewerBars.open <= 0) {
+                ViewerBars.open = 0
+                controller?.show(WindowInsetsCompat.Type.systemBars())
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
         }
     }
     LaunchedEffect(pager.currentPage) { zoomed = false }
@@ -179,7 +186,16 @@ fun ViewerScreen(listId: Int, start: Int) {
         ) { page ->
             val m = list[page]
             if (m.isVideo) {
-                VideoPage(m, active = pager.currentPage == page, showControls = !inPip, onControls = { chrome = it })
+                VideoPage(
+                    m,
+                    active = pager.currentPage == page,
+                    showControls = !inPip,
+                    onControls = { chrome = it },
+                    onEnded = {
+                        // Video songs play one after another.
+                        if (playAll && pager.currentPage == page && page < list.lastIndex) scope.launch { pager.animateScrollToPage(page + 1) }
+                    },
+                )
             } else {
                 PhotoPage(
                     m,
@@ -372,11 +388,21 @@ private fun streamType(m: TgMedia): String? {
     return t.takeIf { it.startsWith("video/") || it.startsWith("audio/") }
 }
 
+/** How many viewers are on screen (two for a moment while one slides out and another in). */
+private object ViewerBars {
+    var open = 0
+}
+
 private fun savePosition(m: TgMedia, player: Player) {
     if (m.kind == Kind.GIF) return
     val pos = player.currentPosition
     val dur = player.duration.takeIf { it > 0 } ?: 0L
     if (pos <= 0) return
+    // Songs and clips start from the beginning each time, and stay out of Continue watching.
+    if (dur in 1 until 10 * 60_000L) {
+        Db.removePosition(m.key)
+        return
+    }
     if (dur > 0 && pos >= dur * 0.94) {
         Db.removePosition(m.key)
         return
@@ -387,7 +413,8 @@ private fun savePosition(m: TgMedia, player: Player) {
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun VideoPage(m: TgMedia, active: Boolean, showControls: Boolean, onControls: (Boolean) -> Unit) {
+private fun VideoPage(m: TgMedia, active: Boolean, showControls: Boolean, onControls: (Boolean) -> Unit, onEnded: () -> Unit = {}) {
+    val endedNow by rememberUpdatedState(onEnded)
     val ctx = LocalContext.current
     val activity = ctx as? Activity
     if (!active) {
@@ -430,6 +457,7 @@ private fun VideoPage(m: TgMedia, active: Boolean, showControls: Boolean, onCont
                 if (playbackState == Player.STATE_ENDED && m.kind != Kind.GIF) {
                     Db.removePosition(m.key)
                     ended = true
+                    endedNow()
                 }
             }
         }
@@ -438,7 +466,8 @@ private fun VideoPage(m: TgMedia, active: Boolean, showControls: Boolean, onCont
             savePosition(m, player)
             player.removeListener(listener)
             ActiveVideo.clear(player)
-            ActiveVideo.sync(activity, false)
+            // The next video may already be playing (Play all, or screens overlapping as they slide).
+            ActiveVideo.sync(activity, ActiveVideo.isPlaying())
             player.release()
         }
     }

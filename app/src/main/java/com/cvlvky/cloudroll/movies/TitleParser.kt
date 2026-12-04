@@ -43,13 +43,23 @@ object TitleParser {
     private val quality = Regex("\\b(2160p|1080p|720p|576p|480p|360p|4K)\\b", RegexOption.IGNORE_CASE)
     private val size = Regex("\\b\\d+(?:\\.\\d+)?\\s?(?:GB|MB)\\b", RegexOption.IGNORE_CASE)
 
+    // Made once: parse and norm run for every long video in your chats.
+    private val dotsAndUnderscores = Regex("[._]+")
+    private val spaces = Regex("\\s+")
+    private val yearWord = Regex("(?<=[\\s(\\[-])((?:19[2-9]|20[0-9])\\d)(?=[\\s)\\]-]|$)")
+    private val brackets = Regex("[\\[\\](){}]")
+    private val trailingDash = Regex("\\s+-\\s*$")
+    private val marks = Regex("\\p{M}+")
+    private val notLetters = Regex("[^\\p{L}\\p{N}]+")
+    private val articles = Regex("\\b(the|a|an)\\b")
+
     fun parse(raw: String): ParsedName? {
         var s = raw.trim().replace(extension, "")
         if (s.isBlank()) return null
         // The first line of a caption is usually the title.
         s = s.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: return null
         repeat(4) { s = s.replace(leadingTags, "") }
-        s = s.replace(Regex("[._]+"), " ").replace(Regex("\\s+"), " ").trim()
+        s = s.replace(dotsAndUnderscores, " ").replace(spaces, " ").trim()
         val q = quality.find(s)?.value?.lowercase(Locale.ROOT)?.let { if (it == "4k") "2160p" else it }
         val ep = episode.find(s)
         val season = ep?.let { it.groupValues[1].toIntOrNull() ?: it.groupValues[3].toIntOrNull() }
@@ -57,7 +67,7 @@ object TitleParser {
 
         // A year is 1920 to next year, not at the very start (a film can be called "2018").
         val nextYear = java.time.LocalDate.now().year + 1
-        val yearMatch = Regex("(?<=[\\s(\\[-])((?:19[2-9]|20[0-9])\\d)(?=[\\s)\\]-]|$)").findAll(s)
+        val yearMatch = yearWord.findAll(s)
             .firstOrNull { m -> m.range.first > 0 && (m.value.toIntOrNull() ?: 0) in 1920..nextYear }
         val year = yearMatch?.value?.toIntOrNull()
 
@@ -76,9 +86,9 @@ object TitleParser {
             pos += word.length + 1
         }
         var title = s.substring(0, cut.coerceIn(0, s.length))
-            .replace(Regex("[\\[\\](){}]"), " ")
-            .replace(Regex("\\s+-\\s*$"), "")
-            .replace(Regex("\\s+"), " ")
+            .replace(brackets, " ")
+            .replace(trailingDash, "")
+            .replace(spaces, " ")
             .trim(' ', '-', '|', ':', '~', '+')
         if (title.isBlank() && year != null) title = year.toString()
         if (title.length < 2 || title.count { it.isLetterOrDigit() } < 2) return null
@@ -88,12 +98,12 @@ object TitleParser {
     /** Lower case letters and digits only, for comparing titles. */
     fun norm(t: String): String =
         java.text.Normalizer.normalize(t, java.text.Normalizer.Form.NFD)
-            .replace(Regex("\\p{M}+"), "")
+            .replace(marks, "")
             .lowercase(Locale.ROOT)
             .replace("&", " and ")
-            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
-            .replace(Regex("\\b(the|a|an)\\b"), " ")
-            .replace(Regex("\\s+"), " ")
+            .replace(notLetters, " ")
+            .replace(articles, " ")
+            .replace(spaces, " ")
             .trim()
 
     /** How alike two titles are, from 0 to 1. */

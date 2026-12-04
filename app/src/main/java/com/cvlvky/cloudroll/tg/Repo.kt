@@ -2,7 +2,6 @@ package com.cvlvky.cloudroll.tg
 
 import com.cvlvky.cloudroll.data.Prefs
 import dev.g000sha256.tdl.TdlResult
-import dev.g000sha256.tdl.dto.ChatListMain
 import dev.g000sha256.tdl.dto.MessageText
 import dev.g000sha256.tdl.dto.SearchMessagesFilter
 import dev.g000sha256.tdl.dto.SearchMessagesFilterAudio
@@ -41,8 +40,9 @@ object Repo {
         val out = ArrayList<TgMedia>()
         // A page made only of hidden chats would stop the list, so keep going for a few pages.
         repeat(4) {
+            // Every chat list: the main one and the Archive.
             val r = c.searchMessages(
-                chatList = ChatListMain(),
+                chatList = null,
                 query = query,
                 offset = offset,
                 limit = PAGE,

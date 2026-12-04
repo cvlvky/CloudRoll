@@ -53,7 +53,10 @@ object GalleryDb {
 
             // Added after version 2 without a version change, so the index is not dropped for it.
             override fun onOpen(db: SQLiteDatabase) {
-                if (!db.isReadOnly) db.execSQL(COUNTS_TABLE)
+                if (!db.isReadOnly) {
+                    db.execSQL(COUNTS_TABLE)
+                    db.execSQL(KIND_COUNTS_TABLE)
+                }
             }
 
             // The index is only a copy of what Telegram has: any other version is dropped and rebuilt.
@@ -65,6 +68,9 @@ object GalleryDb {
 
     private const val VERSION = 2
 
+    private const val KIND_COUNTS_TABLE =
+        "CREATE TABLE IF NOT EXISTS chat_kind_counts (chat_id INTEGER NOT NULL, kind TEXT NOT NULL, count INTEGER NOT NULL, checked INTEGER NOT NULL, PRIMARY KEY (chat_id, kind))"
+
     private const val COUNTS_TABLE =
         "CREATE TABLE IF NOT EXISTS chat_counts (chat_id INTEGER PRIMARY KEY, photos INTEGER NOT NULL, videos INTEGER NOT NULL, checked INTEGER NOT NULL)"
 
@@ -73,6 +79,7 @@ object GalleryDb {
         db.execSQL("DROP TABLE IF EXISTS streams")
         db.execSQL("DROP TABLE IF EXISTS chats")
         db.execSQL("DROP TABLE IF EXISTS chat_counts")
+        db.execSQL("DROP TABLE IF EXISTS chat_kind_counts")
         create(db)
     }
 
@@ -154,6 +161,7 @@ object GalleryDb {
         db.execSQL("DELETE FROM streams")
         db.execSQL("DELETE FROM chats")
         db.execSQL("DELETE FROM chat_counts")
+        db.execSQL("DELETE FROM chat_kind_counts")
         runCatching { db.execSQL("VACUUM") }
     }
 
@@ -165,6 +173,21 @@ object GalleryDb {
             while (c.moveToNext()) out[c.getLong(0)] = ChatCount(c.getInt(1), c.getInt(2), c.getLong(3))
         }
         return out
+    }
+
+    fun kindCounts(kind: String): Map<Long, KindCount> {
+        val out = HashMap<Long, KindCount>()
+        db.rawQuery("SELECT chat_id, count, checked FROM chat_kind_counts WHERE kind = ?", arrayOf(kind)).use { c ->
+            while (c.moveToNext()) out[c.getLong(0)] = KindCount(c.getInt(1), c.getLong(2))
+        }
+        return out
+    }
+
+    fun saveKindCount(kind: String, chatId: Long, count: KindCount) {
+        db.execSQL(
+            "INSERT OR REPLACE INTO chat_kind_counts (chat_id, kind, count, checked) VALUES (?, ?, ?, ?)",
+            arrayOf<Any>(chatId, kind, count.count, count.checked),
+        )
     }
 
     fun saveChatCount(chatId: Long, count: ChatCount) {
@@ -254,6 +277,60 @@ object GalleryDb {
             }
             return RowSet.of(rows)
         }
+    }
+
+    // ---- Photos for People ----
+
+    /**
+     * Photos (not image files) in [chats], newest first, older than the cursor (date, message), as
+     * (chat, message, date).
+     */
+    fun photosBefore(chats: Collection<Long>, beforeDate: Int, beforeMsg: Long, limit: Int): List<Triple<Long, Long, Int>> {
+        if (chats.isEmpty()) return emptyList()
+        val out = ArrayList<Triple<Long, Long, Int>>()
+        val ids = chats.joinToString(",")
+        db.rawQuery(
+            "SELECT chat_id, msg_id, date FROM media WHERE type = ${GType.PHOTO} AND chat_id IN ($ids) " +
+                "AND (date < ? OR (date = ? AND msg_id < ?)) ORDER BY date DESC, msg_id DESC LIMIT $limit",
+            arrayOf(beforeDate.toString(), beforeDate.toString(), beforeMsg.toString()),
+        ).use { c ->
+            while (c.moveToNext()) out += Triple(c.getLong(0), c.getLong(1), c.getInt(2))
+        }
+        return out
+    }
+
+    fun photoCount(chats: Collection<Long>): Int = photoStamp(chats).first
+
+    /**
+     * How many photos these chats have, and the newest one's date: when either changes, People has
+     * new photos to look at (a count alone stays the same when one photo comes and another goes).
+     */
+    fun photoStamp(chats: Collection<Long>): Pair<Int, Int> {
+        if (chats.isEmpty()) return 0 to 0
+        return db.rawQuery("SELECT COUNT(*), MAX(date) FROM media WHERE type = ${GType.PHOTO} AND chat_id IN (${chats.joinToString(",")})", null)
+            .use { c -> if (c.moveToFirst()) c.getInt(0) to (if (c.isNull(1)) 0 else c.getInt(1)) else 0 to 0 }
+    }
+
+    // ---- Films and series (the Movies tab) ----
+
+    /**
+     * Videos long or big enough to be a film or an episode (15 minutes, or 120 MB when the length is
+     * unknown), newest first, leaving out [hidden] chats.
+     */
+    fun longVideos(hidden: Set<Long>, limit: Int = 20_000): List<com.cvlvky.cloudroll.movies.FilmRow> {
+        val out = ArrayList<com.cvlvky.cloudroll.movies.FilmRow>()
+        db.rawQuery(
+            "SELECT chat_id, msg_id, date, size, duration, text FROM media WHERE type IN (${GType.VIDEO}, ${GType.VIDEO_FILE}) " +
+                "AND (duration >= 900 OR (duration = 0 AND size >= ${120L shl 20})) ORDER BY date DESC LIMIT $limit",
+            null,
+        ).use { c ->
+            while (c.moveToNext()) {
+                val chat = c.getLong(0)
+                if (chat in hidden) continue
+                out += com.cvlvky.cloudroll.movies.FilmRow(chat, c.getLong(1), c.getInt(2), c.getLong(3), c.getInt(4), c.getString(5) ?: "")
+            }
+        }
+        return out
     }
 
     // ---- Sync state ----
