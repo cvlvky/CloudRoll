@@ -34,8 +34,11 @@ class LyricsTest {
 
     @Test
     fun theOffsetLineShiftsEverything() {
+        // A positive offset brings the words sooner (the LRC convention), so a negative one delays them.
         val l = Lyrics.parse("[offset:-500]\n[00:10.00]Words")!!
-        assertEquals(9_500L, l.lines[0].atMs)
+        assertEquals(10_500L, l.lines[0].atMs)
+        val sooner = Lyrics.parse("[offset:500]\n[00:10.00]Words")!!
+        assertEquals(9_500L, sooner.lines[0].atMs)
     }
 
     @Test
