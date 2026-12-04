@@ -21,6 +21,8 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.FilterChip
@@ -169,7 +171,15 @@ fun MoviesLibraryContent(
 
 /** One copy of a film or episode as a row: quality, size, where and when. */
 @Composable
-fun CopyRow(c: FilmCopy, picture: TgMedia?, chat: String, label: String, onClick: () -> Unit) {
+fun CopyRow(
+    c: FilmCopy,
+    picture: TgMedia?,
+    chat: String,
+    label: String,
+    progress: Float? = null,
+    watched: Boolean = false,
+    onClick: () -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -181,6 +191,20 @@ fun CopyRow(c: FilmCopy, picture: TgMedia?, chat: String, label: String, onClick
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
                     Icon(Icons.Filled.Movie, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+            }
+            // How far you got, or a tick when watched to the end.
+            if (watched) {
+                Box(
+                    Modifier.align(Alignment.TopEnd).padding(4.dp).size(20.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.primary),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Check, "Watched", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onPrimary)
+                }
+            } else if (progress != null && progress > 0f) {
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { progress.coerceIn(0f, 1f) },
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp),
+                )
             }
         }
         Column(Modifier.weight(1f).padding(start = 12.dp)) {

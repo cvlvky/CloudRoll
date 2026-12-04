@@ -147,6 +147,10 @@ data class GalleryQuery(
     /** Chats whose name matches [search]: all their items count as found. */
     val searchChats: Set<Long> = emptySet(),
     val sort: Sort = Sort.NEWEST,
+    /** Photos found by the words or things in them ("chat:message" keys), shown with the search. */
+    val searchKeys: Set<String> = emptySet(),
+    /** Each photo or video once, however many chats it was sent to. */
+    val once: Boolean = false,
 )
 
 /** A WHERE clause and its arguments. */
@@ -168,6 +172,16 @@ object GallerySql {
 
     private fun idList(ids: Collection<Long>) = ids.joinToString(",")
 
+    /** "(1, 2), (1, 5)" for "chat:message" keys (at most 3,000), or null when there are none. */
+    fun keyValues(keys: Collection<String>): String? {
+        val pairs = keys.asSequence().mapNotNull { k ->
+            val c = k.substringBefore(':').toLongOrNull()
+            val m = k.substringAfter(':', "").toLongOrNull()
+            if (c == null || m == null) null else "($c, $m)"
+        }.take(3_000).toList()
+        return if (pairs.isEmpty()) null else pairs.joinToString(", ")
+    }
+
     fun build(q: GalleryQuery): Sql {
         val parts = ArrayList<String>()
         val args = ArrayList<String>()
@@ -180,7 +194,11 @@ object GallerySql {
                 args += likeArg(it)
                 "text LIKE ? ESCAPE '\\'"
             }
-            parts += if (q.searchChats.isNotEmpty()) "(($text) OR chat_id IN (${idList(q.searchChats)}))" else "($text)"
+            val extra = buildList {
+                if (q.searchChats.isNotEmpty()) add("chat_id IN (${idList(q.searchChats)})")
+                keyValues(q.searchKeys)?.let { add("(chat_id, msg_id) IN (VALUES $it)") }
+            }
+            parts += if (extra.isEmpty()) "($text)" else "(($text) OR ${extra.joinToString(" OR ")})"
         }
         if (q.sort == Sort.LONGEST) parts += "duration > 0"
         val order = when (q.sort) {
@@ -243,6 +261,8 @@ data class IndexRow(
     val duration: Int = 0,
     val format: String = "",
     val text: String = "",
+    /** Telegram's id for the file itself ("" when unknown). */
+    val uid: String = "",
 ) {
     val key get() = "$chatId:$msgId"
 }

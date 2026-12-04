@@ -8,3 +8,5 @@ local.properties
 .DS_Store
 captures/
 .kotlin/
+# Built by CI (.github/scripts/build-ffmpeg.sh), never committed.
+app/src/main/jniLibs/

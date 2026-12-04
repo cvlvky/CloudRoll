@@ -1,0 +1,17 @@
+Sound decoder for AC-3, E-AC-3, DTS, TrueHD and other formats
+
+CloudRoll includes libffmpegJNI.so, built from:
+
+1. The FFmpeg decoder module of AndroidX Media3 1.11.1
+   (libraries/decoder_ffmpeg, https://github.com/androidx/media), Copyright The Android Open Source
+   Project, licensed under the Apache License, Version 2.0
+   (https://www.apache.org/licenses/LICENSE-2.0).
+
+2. FFmpeg (https://ffmpeg.org), release/6.0 branch, built without any GPL or non-free parts
+   (no --enable-gpl, --enable-nonfree or --enable-version3), with only sound decoders switched on.
+   FFmpeg is licensed under the GNU Lesser General Public License, version 2.1 or later
+   (https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html).
+
+The exact build script is .github/scripts/build-ffmpeg.sh in CloudRoll's source repository
+(https://github.com/cvlvky/CloudRoll). It fetches FFmpeg's source from
+https://github.com/FFmpeg/FFmpeg, so the library can be rebuilt, changed and replaced.

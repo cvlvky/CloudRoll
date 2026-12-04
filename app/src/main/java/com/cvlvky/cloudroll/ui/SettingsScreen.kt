@@ -10,6 +10,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ImageSearch
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.SurroundSound
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.Swipe
+import androidx.compose.material.icons.filled.FormatSize
+import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.FilterNone
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Brightness6
@@ -116,6 +127,25 @@ fun SettingsScreen() {
     val faceMobile by Prefs.faceMobile.flow.collectAsState()
     val faceChannels by Prefs.faceChannels.flow.collectAsState()
     var confirmFaces by remember { mutableStateOf(false) }
+    val audioLang by Prefs.audioLang.flow.collectAsState()
+    val subLang by Prefs.subLang.flow.collectAsState()
+    val subSize by Prefs.subSize.flow.collectAsState()
+    val gestures by Prefs.videoGestures.flow.collectAsState()
+    val seekStep by Prefs.seekStep.flow.collectAsState()
+    val autoRotate by Prefs.autoRotate.flow.collectAsState()
+    val backgroundAudio by Prefs.backgroundAudio.flow.collectAsState()
+    val skipSilence by Prefs.skipSilence.flow.collectAsState()
+    val fadePlay by Prefs.fadePlay.flow.collectAsState()
+    val photoSearch by Prefs.photoSearch.flow.collectAsState()
+    val photoText by com.cvlvky.cloudroll.photos.PhotoText.state.collectAsState()
+    val showOnce by Prefs.showOnce.flow.collectAsState()
+    val updateMirror by Prefs.updateMirror.flow.collectAsState()
+    var audioDialog by remember { mutableStateOf(false) }
+    var subDialog by remember { mutableStateOf(false) }
+    var subSizeDialog by remember { mutableStateOf(false) }
+    var stepDialog by remember { mutableStateOf(false) }
+    var confirmPhotoText by remember { mutableStateOf(false) }
+    val ffmpeg = remember { com.cvlvky.cloudroll.player.Players.ffmpegReady() }
     LaunchedEffect(Unit) { cache = Tg.cacheSize() }
 
     Column(Modifier.fillMaxSize()) {
@@ -212,6 +242,51 @@ fun SettingsScreen() {
                 Prefs.pip.value = it
             }
 
+            SwitchRow(
+                Icons.Filled.FilterNone,
+                "Show each photo once",
+                "A photo or video forwarded to several chats appears once in Gallery, where it was first sent",
+                showOnce,
+            ) { Prefs.showOnce.value = it }
+
+            VideoSettings(
+                audioLang = audioLang,
+                subLang = subLang,
+                subSize = subSize,
+                gestures = gestures,
+                seekStep = seekStep,
+                autoRotate = autoRotate,
+                backgroundAudio = backgroundAudio,
+                ffmpeg = ffmpeg,
+                onAudio = { audioDialog = true },
+                onSub = { subDialog = true },
+                onSubSize = { subSizeDialog = true },
+                onStep = { stepDialog = true },
+            )
+
+            SectionLabel("Music player")
+            ActionRow(Icons.Filled.GraphicEq, "Sound", "Equalizer, bass boost, extra loudness and the phone's own sound effects") { Nav.go(Screen.Equalizer) }
+            SwitchRow(Icons.Filled.GraphicEq, "Skip silence", "Jumps over quiet parts, handy for voice messages and talks", skipSilence) { Prefs.skipSilence.value = it }
+            SwitchRow(Icons.Filled.GraphicEq, "Fade when playing and pausing", "Music comes in and goes out gently instead of cutting", fadePlay) { Prefs.fadePlay.value = it }
+
+            val photoLine = when {
+                photoText.error != null -> photoText.error
+                photoText.waiting != null -> photoText.waiting + "."
+                photoText.total > 0 && photoText.read >= photoText.total -> "All ${"%,d".format(photoText.total)} photos read."
+                photoText.total > 0 -> "${"%,d".format(photoText.read)} of ${"%,d".format(photoText.total)} photos read."
+                else -> "Starts while the app is open."
+            }.orEmpty()
+            PhotoSearchSettings(
+                on = photoSearch,
+                line = photoLine,
+                onToggle = {
+                    Prefs.photoSearch.value = it
+                    if (it) com.cvlvky.cloudroll.photos.PhotoText.start() else com.cvlvky.cloudroll.photos.PhotoText.stop()
+                    com.cvlvky.cloudroll.faces.FaceScheduler.update(ctx)
+                },
+                onDelete = { confirmPhotoText = true },
+            )
+
             SectionLabel("People")
             SwitchRow(
                 Icons.Filled.Face,
@@ -292,11 +367,25 @@ fun SettingsScreen() {
                 if (checking) return@ActionRow
                 checking = true
                 scope.launch {
-                    val r = Updater.check()
+                    var r = Updater.check()
+                    if (r == null && Updater.githubFailed) {
+                        r = com.cvlvky.cloudroll.update.UpdateMirror.check()
+                        if (r != null) Updater.available.value = r
+                    }
                     checking = false
-                    if (r == null) toast(ctx, "You have the newest version") else Updater.dismissed.value = false
+                    when {
+                        r != null -> Updater.dismissed.value = false
+                        Updater.githubFailed -> toast(ctx, "GitHub couldn't be reached, and your Telegram copy has nothing newer")
+                        else -> toast(ctx, "You have the newest version")
+                    }
                 }
             }
+            SwitchRow(
+                Icons.Filled.CloudSync,
+                "Keep a copy of updates in Telegram",
+                "Each version puts a copy of itself in your private \"${com.cvlvky.cloudroll.update.UpdateMirror.TITLE}\" channel (on Wi-Fi). When GitHub can't be reached, updates come from there",
+                updateMirror,
+            ) { Prefs.updateMirror.value = it }
 
             SectionLabel("About")
             ActionRow(Icons.Filled.Key, "Telegram API key", "api_id ${Prefs.apiId.value}. To use another, sign out first") {}
@@ -315,6 +404,49 @@ fun SettingsScreen() {
         }
     }
 
+    if (audioDialog) {
+        val codes = listOf("") + VIDEO_LANGS.keys.filter { it.isNotEmpty() }
+        ChoiceDialog("Sound language", codes.map { VIDEO_LANGS[it] ?: it }, codes.indexOf(audioLang).coerceAtLeast(0), onDismiss = { audioDialog = false }) {
+            Prefs.audioLang.value = codes[it]
+            audioDialog = false
+        }
+    }
+    if (subDialog) {
+        val codes = listOf("") + VIDEO_LANGS.keys.filter { it.isNotEmpty() }
+        val names = listOf("Only when the video says") + codes.drop(1).map { VIDEO_LANGS[it] ?: it }
+        ChoiceDialog("Subtitles", names, codes.indexOf(subLang).coerceAtLeast(0), onDismiss = { subDialog = false }) {
+            Prefs.subLang.value = codes[it]
+            subDialog = false
+        }
+    }
+    if (subSizeDialog) {
+        ChoiceDialog("Subtitle size", SUB_SIZES, subSize.coerceIn(0, SUB_SIZES.lastIndex), onDismiss = { subSizeDialog = false }) {
+            Prefs.subSize.value = it
+            subSizeDialog = false
+        }
+    }
+    if (stepDialog) {
+        val steps = listOf(5, 10, 15, 30)
+        ChoiceDialog("Double tap skips", steps.map { "$it seconds" }, steps.indexOf(seekStep).coerceAtLeast(0), onDismiss = { stepDialog = false }) {
+            Prefs.seekStep.value = steps[it]
+            stepDialog = false
+        }
+    }
+    if (confirmPhotoText) {
+        AlertDialog(
+            onDismissRequest = { confirmPhotoText = false },
+            title = { Text("Delete photo search data?") },
+            text = { Text("The words and things read in your photos are removed from this phone. If search inside photos stays on, it reads them again.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmPhotoText = false
+                    com.cvlvky.cloudroll.photos.PhotoText.deleteAll()
+                    toast(ctx, "Photo search data deleted")
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { confirmPhotoText = false }) { Text("Cancel") } },
+        )
+    }
     if (themeDialog) {
         ChoiceDialog("Theme", listOf("Same as the phone", "Light", "Dark"), theme, onDismiss = { themeDialog = false }) {
             Prefs.theme.value = it
@@ -496,3 +628,88 @@ fun KeyDialog(title: String, hint: String, initial: String, link: String, onDism
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
+
+/** Settings → Video player (also drawn in tests). */
+@Composable
+fun VideoSettings(
+    audioLang: String,
+    subLang: String,
+    subSize: Int,
+    gestures: Boolean,
+    seekStep: Int,
+    autoRotate: Boolean,
+    backgroundAudio: Boolean,
+    ffmpeg: Boolean,
+    onAudio: () -> Unit,
+    onSub: () -> Unit,
+    onSubSize: () -> Unit,
+    onStep: () -> Unit,
+) {
+    SectionLabel("Video player")
+    ActionRow(Icons.Filled.RecordVoiceOver, "Sound language", (VIDEO_LANGS[audioLang] ?: audioLang).ifBlank { "As the video chooses" } + ". For films with several sound tracks", onAudio)
+    ActionRow(
+        Icons.Filled.Subtitles,
+        "Subtitles",
+        if (subLang.isBlank()) "Only when the video says to show them" else "Turn on ${VIDEO_LANGS[subLang] ?: subLang} subtitles when a video has them",
+        onSub,
+    )
+    ActionRow(Icons.Filled.FormatSize, "Subtitle size", SUB_SIZES.getOrElse(subSize) { "Normal" }, onSubSize)
+    SwitchRow(
+        Icons.Filled.Swipe,
+        "Swipes and taps on the video",
+        "Swipe up or down on the left for brightness and on the right for volume, double-tap the sides to skip, hold for 2×, pinch to fill the screen, swipe sideways to seek when the phone is sideways",
+        gestures,
+    ) { Prefs.videoGestures.value = it }
+    ActionRow(Icons.Filled.FastForward, "Double tap skips", "$seekStep seconds", onStep)
+    SwitchRow(Icons.Filled.ScreenRotation, "Turn the screen for films", "Films and episodes made sideways turn the phone sideways by themselves", autoRotate) {
+        Prefs.autoRotate.value = it
+    }
+    SwitchRow(
+        Icons.Filled.Headphones,
+        "Keep the sound playing in the background",
+        "When the screen turns off or you leave the app, a video's sound carries on in the music player (good for video songs)",
+        backgroundAudio,
+    ) { Prefs.backgroundAudio.value = it }
+    ActionRow(
+        Icons.Filled.SurroundSound,
+        "Dolby, DTS and TrueHD sound",
+        if (ffmpeg) "Built in: films with these sound formats play with sound on this phone" else "Played by the phone's own decoders (this build has no extra sound decoder)",
+    ) {}
+}
+
+/** Settings → Search inside photos (also drawn in tests). */
+@Composable
+fun PhotoSearchSettings(on: Boolean, line: String, onToggle: (Boolean) -> Unit, onDelete: () -> Unit) {
+    SectionLabel("Search inside photos")
+    SwitchRow(
+        Icons.Filled.ImageSearch,
+        "Find photos by what's in them",
+        "Reads the words in your photos (signboards, receipts, documents) and what they show (car, food, building), on this phone, so Gallery's search finds them. " +
+            "Your chats, groups and Saved Messages; on Wi-Fi, while the app is open or the phone charges. Needs Google Play services.",
+        on,
+        onToggle,
+    )
+    if (on) {
+        Text(
+            line,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 56.dp, end = 16.dp, bottom = 4.dp),
+        )
+    }
+    ActionRow(Icons.Filled.DeleteSweep, "Delete photo search data", "Removes the words and things read in your photos from this phone", onDelete)
+}
+
+/** Languages offered for sound and subtitles ("" = as the video chooses). */
+val VIDEO_LANGS: Map<String, String> = linkedMapOf(
+    "" to "As the video chooses",
+    "ta" to "Tamil",
+    "ml" to "Malayalam",
+    "en" to "English",
+    "hi" to "Hindi",
+    "te" to "Telugu",
+    "kn" to "Kannada",
+    "ar" to "Arabic",
+)
+
+val SUB_SIZES = listOf("Small", "Normal", "Large", "Extra large")

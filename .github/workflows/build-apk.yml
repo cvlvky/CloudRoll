@@ -76,6 +76,20 @@ jobs:
           path: ~/.cloudroll-key
           key: cloudroll-signing-key-v1
 
+      # Sound for films in AC-3, E-AC-3 (Dolby), DTS or TrueHD on any phone: Media3's FFmpeg decoder,
+      # built once and kept in the cache. If it can't be built, the app plays sound as before.
+      - name: Restore the FFmpeg sound decoder
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/cloudroll-ffmpeg/out
+          key: ffmpeg-audio-v1-${{ hashFiles('.github/scripts/build-ffmpeg.sh', 'app/src/main/cpp/ffmpeg/**') }}
+
+      - name: Build the FFmpeg sound decoder
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          bash .github/scripts/build-ffmpeg.sh 2>&1 | tee ffmpeg.log | tail -n 40
+
       - name: Build the APK
         env:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
@@ -132,6 +146,8 @@ jobs:
         run: |
           mkdir -p /tmp/cilog
           echo "run ${{ github.run_number }}: ${{ job.status }} at $(date -u +%FT%TZ) for ${GITHUB_SHA}" > /tmp/cilog/status.txt
+          if [ -f app/src/main/jniLibs/arm64-v8a/libffmpegJNI.so ]; then echo "ffmpeg: included ($(stat -c %s app/src/main/jniLibs/arm64-v8a/libffmpegJNI.so) bytes)" >> /tmp/cilog/status.txt; else echo "ffmpeg: not built" >> /tmp/cilog/status.txt; fi
+          if [ -f ffmpeg.log ]; then tail -n 150 ffmpeg.log > /tmp/cilog/ffmpeg-tail.log; fi
           if [ -f build.log ]; then
             grep -nE '^e: |error:|ERROR|FAILURE|What went wrong|Could not|> Task .* FAILED|Unresolved|Exception' build.log | head -300 > /tmp/cilog/errors.txt || true
             tail -n 400 build.log > /tmp/cilog/build-tail.log

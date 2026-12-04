@@ -44,6 +44,7 @@ import com.cvlvky.cloudroll.ui.DeepLinks
 import com.cvlvky.cloudroll.ui.MainApp
 import com.cvlvky.cloudroll.ui.SetupFlow
 import com.cvlvky.cloudroll.ui.UpdatePrompt
+import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
 
@@ -58,6 +59,7 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         Tg.init(applicationContext)
+        com.cvlvky.cloudroll.player.CastSupport.init(this)
         addOnPictureInPictureModeChangedListener { info -> ActiveVideo.inPip.value = info.isInPictureInPictureMode }
         if (savedInstanceState == null) openLink(intent)
         prompt = BiometricPrompt(
@@ -81,6 +83,8 @@ class MainActivity : FragmentActivity() {
                             LaunchedEffect(Unit) {
                                 Music.connect(applicationContext)
                                 askForNotifications()
+                                // A copy of this version for the CloudRoll Updates channel (once, on Wi-Fi).
+                                com.cvlvky.cloudroll.ui.UiScope.launch { com.cvlvky.cloudroll.update.UpdateMirror.keepThisVersion(applicationContext) }
                             }
                             MainApp()
                         }
@@ -102,6 +106,7 @@ class MainActivity : FragmentActivity() {
     /** cloudroll:// links, for example "Watch from Telegram" in ReelPulse. They open once the app is unlocked and signed in. */
     private fun openLink(intent: Intent?) {
         DeepLinks.parse(intent?.data)?.let { DeepLinks.pending.value = it }
+        DeepLinks.parsePhoto(intent?.data)?.let { DeepLinks.photo.value = it }
     }
 
     /** Leaving the app during a video keeps it playing in a small window (Android 10 and 11; newer versions do it by themselves). */
@@ -114,6 +119,7 @@ class MainActivity : FragmentActivity() {
         super.onStart()
         Tg.tellNetworkType()
         FaceScan.appInFront(true)
+        com.cvlvky.cloudroll.photos.PhotoText.appInFront(true)
         // Locks again after a minute away.
         if (Prefs.appLock.value && leftAt > 0 && SystemClock.elapsedRealtime() - leftAt > 60_000) {
             locked.value = true
@@ -123,8 +129,11 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
+        // The home-screen widget picks up hidden chats, stars and the lock as they are now.
+        com.cvlvky.cloudroll.widget.Widgets.refresh(this)
         leftAt = SystemClock.elapsedRealtime()
         FaceScan.appInFront(false)
+        com.cvlvky.cloudroll.photos.PhotoText.appInFront(false)
     }
 
     private fun askForNotifications() {

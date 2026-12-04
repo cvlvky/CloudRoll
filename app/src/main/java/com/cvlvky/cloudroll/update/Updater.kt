@@ -17,7 +17,16 @@ import java.net.URL
 import java.security.MessageDigest
 
 /** A newer CloudRoll on GitHub. */
-data class Release(val build: Int, val version: String, val notes: List<String>, val url: String, val size: Long, val sha256: String?)
+data class Release(
+    val build: Int,
+    val version: String,
+    val notes: List<String>,
+    val url: String,
+    val size: Long,
+    val sha256: String?,
+    /** Set when the copy comes from your CloudRoll Updates channel in Telegram instead of GitHub. */
+    val tgFileId: Int = 0,
+)
 
 /**
  * In-app updates: every time the app opens it reads this repository's GitHub releases, and when a
@@ -36,6 +45,11 @@ object Updater {
     var lastCheck = 0L
         private set
 
+    /** True when the last check couldn't reach GitHub (then the Telegram channel is asked). */
+    @Volatile
+    var githubFailed = false
+        private set
+
     /** Asks GitHub for the newest release. Null when there is none newer, or GitHub could not be reached. */
     suspend fun check(): Release? = withContext(Dispatchers.IO) {
         lastCheck = System.currentTimeMillis()
@@ -45,8 +59,12 @@ object Updater {
             setRequestProperty("Accept", "application/vnd.github+json")
             setRequestProperty("User-Agent", "CloudRoll/${BuildConfig.VERSION_NAME}")
         }
+        githubFailed = false
         try {
-            if (c.responseCode != 200) return@withContext null
+            if (c.responseCode != 200) {
+                githubFailed = true
+                return@withContext null
+            }
             val arr = JSONArray(c.inputStream.bufferedReader().use { it.readText() })
             var best: Release? = null
             for (i in 0 until arr.length()) {
@@ -75,6 +93,7 @@ object Updater {
             available.value = newer
             newer
         } catch (e: Exception) {
+            githubFailed = true
             null
         } finally {
             c.disconnect()
@@ -105,6 +124,16 @@ object Updater {
         error.value = null
         progress.value = 0
         dir(ctx).listFiles()?.forEach { it.delete() }
+        if (rel.tgFileId != 0) {
+            val f = UpdateMirror.download(ctx, rel) { progress.value = it }
+            if (f == null) {
+                error.value = "The download from Telegram didn't finish"
+                progress.value = null
+            } else {
+                progress.value = 100
+            }
+            return@withContext f
+        }
         val out = File(dir(ctx), "CloudRoll-${rel.version}.apk")
         var link = rel.url
         var conn: HttpURLConnection? = null

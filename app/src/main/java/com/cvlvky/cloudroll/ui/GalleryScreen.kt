@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Close
@@ -138,12 +139,14 @@ fun rememberGalleryOptions(): GalleryOptions {
     val originals by Prefs.galleryOriginals.flow.collectAsState()
     val badges by Prefs.chatBadges.flow.collectAsState()
     val columns by Prefs.gridColumns.flow.collectAsState()
+    val once by Prefs.showOnce.flow.collectAsState()
     return GalleryOptions(
         Sort.entries.getOrElse(sort) { Sort.NEWEST },
         Group.entries.getOrElse(group) { Group.DAY },
         originals,
         badges,
         columns.coerceIn(2, 7),
+        once,
     )
 }
 
@@ -153,6 +156,7 @@ fun saveGalleryOptions(o: GalleryOptions) {
     Prefs.galleryOriginals.value = o.originals
     Prefs.chatBadges.value = o.chatBadges
     Prefs.gridColumns.value = o.columns
+    Prefs.showOnce.value = o.once
 }
 
 /** Two fingers pinch the grid bigger or smaller; one finger still scrolls. */
@@ -320,6 +324,13 @@ fun IndexSelectionBar(rows: RowSet, selection: SnapshotStateList<String>) {
     val scope = rememberCoroutineScope()
     val starred by Prefs.starred.flow.collectAsState()
     val allStarred = selection.isNotEmpty() && selection.all { it in starred }
+    var sending by remember { mutableStateOf<List<String>?>(null) }
+    sending?.let { keys ->
+        SendSheet(keys.size, load = { TileCache.resolve(pairsOf(keys)) }, onDismiss = {
+            sending = null
+            selection.clear()
+        })
+    }
     TopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
         navigationIcon = { IconButton(onClick = { selection.clear() }) { Icon(Icons.Filled.Close, "Clear selection") } },
@@ -343,6 +354,7 @@ fun IndexSelectionBar(rows: RowSet, selection: SnapshotStateList<String>) {
                     toast(ctx, if (ok.size == chosen.size) "Saving ${ok.size} to your phone" else "Saving ${ok.size}; ${chosen.size - ok.size} can't be saved")
                 }
             }) { Icon(Icons.Filled.Download, "Save to phone") }
+            IconButton(onClick = { sending = selection.toList() }) { Icon(Icons.AutoMirrored.Filled.Send, "Send to a chat") }
             IconButton(onClick = {
                 val keys = selection.toList()
                 selection.clear()
@@ -401,9 +413,13 @@ fun GalleryScreen() {
     LaunchedEffect(Unit) {
         IndexSync.start()
         Tg.loadArchivedChats()
-        // People looks for faces while the app is open (when it is on).
+        // People looks for faces while the app is open (when it is on), and photo search reads photos.
         com.cvlvky.cloudroll.faces.FaceScan.start()
+        com.cvlvky.cloudroll.photos.PhotoText.start()
     }
+    // "Show each photo once" needs file ids for photos indexed before it existed.
+    LaunchedEffect(opts.once) { if (opts.once) com.cvlvky.cloudroll.gallery.UidFill.start() else com.cvlvky.cloudroll.gallery.UidFill.stop() }
+    val photoSearchOn by Prefs.photoSearch.flow.collectAsState()
     // Ticked chats are indexed in full, so the gallery shows all of their photos and videos.
     LaunchedEffect(chosen) { if (chosen.isNotEmpty()) IndexSync.completeChats(chosen) }
 
@@ -433,7 +449,7 @@ fun GalleryScreen() {
                         OutlinedTextField(
                             value = queryInput,
                             onValueChange = { queryInput = it },
-                            placeholder = { Text("Names, captions or chats") },
+                            placeholder = { Text(if (photoSearchOn) "Words in photos, names, chats" else "Names, captions or chats") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -491,6 +507,14 @@ fun GalleryScreen() {
                     if (q.length < 2) emptySet() else chats.values.filter { Tg.chatTitle(it.id).lowercase().contains(q) }.map { it.id }.toSet()
                 }
                 val sort = if (photos) opts.sort.forPhotos() else opts.sort
+                // Search inside photos: the words and things read in them count as found too.
+                val textKeys by produceState(emptySet<String>(), query, photoSearchOn, photos) {
+                    value = if (photos && photoSearchOn && query.trim().length >= 2) {
+                        withContext(Dispatchers.IO) { com.cvlvky.cloudroll.photos.PhotoText.search(query) }
+                    } else {
+                        emptySet()
+                    }
+                }
                 val q = GalleryQuery(
                     types = types,
                     chats = chatFilter?.let { setOf(it) } ?: chosen.ifEmpty { null },
@@ -498,6 +522,8 @@ fun GalleryScreen() {
                     search = query,
                     searchChats = searchChats,
                     sort = sort,
+                    searchKeys = textKeys,
+                    once = opts.once,
                 )
                 val today = remember { LocalDate.now() }
                 val showOnThisDay = photos && chatFilter == null && query.isBlank() && sort == Sort.NEWEST

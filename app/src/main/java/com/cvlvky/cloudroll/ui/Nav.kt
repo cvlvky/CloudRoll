@@ -68,15 +68,51 @@ sealed interface Screen {
     data class TgSearch(val query: String) : Screen {
         override val key get() = "tgsearch:$query"
     }
+
+    /** Quick edit of one photo. */
+    data class Edit(val chatId: Long, val msgId: Long) : Screen {
+        override val key get() = "edit:$chatId:$msgId"
+    }
+
+    /** The music player's equalizer and sound settings. */
+    data object Equalizer : Screen {
+        override val key get() = "equalizer"
+    }
+
+    /** The songs coming up in the music player. */
+    data object Queue : Screen {
+        override val key get() = "queue"
+    }
+
+    /** One of your playlists. */
+    data class Playlist(val id: Long) : Screen {
+        override val key get() = "playlist:$id"
+    }
+
+    /** An artist's or an album's songs ([kind] is "artist" or "album"). */
+    data class SongGroup(val kind: String, val name: String) : Screen {
+        override val key get() = "songs:$kind:$name"
+    }
 }
 
 /** A screen asked for from outside (a cloudroll:// link from ReelPulse), opened once signed in. */
 object DeepLinks {
     val pending = androidx.compose.runtime.mutableStateOf<Screen?>(null)
 
+    /** A photo to open from the home-screen widget, as (chat, message). */
+    val photo = androidx.compose.runtime.mutableStateOf<Pair<Long, Long>?>(null)
+
+    /** cloudroll://photo?chat=1&msg=2 (the widget): the photo opens in the viewer. */
+    fun parsePhoto(uri: android.net.Uri?): Pair<Long, Long>? {
+        if (uri == null || uri.scheme != "cloudroll" || uri.host != "photo") return null
+        val chat = uri.getQueryParameter("chat")?.toLongOrNull() ?: return null
+        val msg = uri.getQueryParameter("msg")?.toLongOrNull() ?: return null
+        return chat to msg
+    }
+
     /** cloudroll://movie?tmdb=123&kind=movie&title=Leo&year=2023 */
     fun parse(uri: android.net.Uri?): Screen? {
-        if (uri == null || uri.scheme != "cloudroll") return null
+        if (uri == null || uri.scheme != "cloudroll" || uri.host == "photo" || uri.host == "gallery") return null
         val title = uri.getQueryParameter("title").orEmpty()
         val year = uri.getQueryParameter("year")?.toIntOrNull() ?: 0
         val id = uri.getQueryParameter("tmdb")?.toIntOrNull()

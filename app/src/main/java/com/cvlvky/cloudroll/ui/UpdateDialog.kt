@@ -39,7 +39,15 @@ fun UpdatePrompt() {
     var apk by remember { mutableStateOf<File?>(null) }
     var waitingForPermission by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) { Updater.check() }
+    val auth by com.cvlvky.cloudroll.tg.Tg.auth.collectAsState()
+    val signedIn = auth == com.cvlvky.cloudroll.tg.Auth.Ready
+    LaunchedEffect(signedIn) {
+        if (Updater.available.value == null) Updater.check()
+        // GitHub out of reach: look in your CloudRoll Updates channel in Telegram instead.
+        if (signedIn && Updater.githubFailed && Updater.available.value == null) {
+            com.cvlvky.cloudroll.update.UpdateMirror.check()?.let { Updater.available.value = it }
+        }
+    }
     LifecycleResumeEffect(Unit) {
         // Back from "Allow from this source": carry on with the install.
         val file = apk
