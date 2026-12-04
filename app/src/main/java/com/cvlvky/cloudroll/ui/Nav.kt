@@ -54,6 +54,16 @@ sealed interface Screen {
         override val key get() = "backup"
     }
 
+    /** A film or series from the Movies library: its copies or episodes in your chats. */
+    data class Film(val filmKey: String, val show: Boolean = false) : Screen {
+        override val key get() = (if (show) "show:" else "film:") + filmKey
+    }
+
+    /** People: one person's photos. */
+    data class Person(val id: Long) : Screen {
+        override val key get() = "person:$id"
+    }
+
     /** Telegram videos matching some text (series, or a film TMDB does not know). */
     data class TgSearch(val query: String) : Screen {
         override val key get() = "tgsearch:$query"
@@ -100,21 +110,31 @@ object Nav {
 object ViewerLists {
     private val next = AtomicInteger(1)
     private val lists = HashMap<Int, List<TgMedia>>()
+    private val playAll = HashSet<Int>()
 
-    fun put(list: List<TgMedia>): Int {
+    fun put(list: List<TgMedia>, playsAll: Boolean = false): Int {
         val id = next.getAndIncrement()
         lists[id] = list
-        if (lists.size > 20) lists.keys.sorted().take(lists.size - 20).forEach { lists.remove(it) }
+        if (playsAll) playAll += id
+        if (lists.size > 20) {
+            lists.keys.sorted().take(lists.size - 20).forEach {
+                lists.remove(it)
+                playAll.remove(it)
+            }
+        }
         return id
     }
 
     fun get(id: Int): List<TgMedia> = lists[id].orEmpty()
+
+    /** True when a video that ends moves on to the next one (Video songs). */
+    fun playsAll(id: Int): Boolean = id in playAll
 }
 
-fun openViewer(list: List<TgMedia>, index: Int) {
+fun openViewer(list: List<TgMedia>, index: Int, playAll: Boolean = false) {
     val viewable = list.filter { it.isImage || it.isVideo }
     val item = list.getOrNull(index) ?: return
     val at = viewable.indexOfFirst { it.key == item.key }
     if (at < 0) return
-    Nav.go(Screen.Viewer(ViewerLists.put(viewable), at))
+    Nav.go(Screen.Viewer(ViewerLists.put(viewable, playAll), at))
 }

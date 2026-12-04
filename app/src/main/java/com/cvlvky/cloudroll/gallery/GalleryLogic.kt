@@ -408,6 +408,17 @@ object GalleryWords {
         else -> count(photos, "photo", "photos")
     }
 
+    /** A chooser line for one kind: "12 songs", "Counting…", "Not counted" or "No songs". */
+    fun kindLine(n: Int, one: String, many: String, known: Boolean, archived: Boolean, failed: Boolean = false): String {
+        val text = when {
+            n > 0 -> count(n, one, many)
+            failed -> "Not counted"
+            !known -> "Counting…"
+            else -> "No $many"
+        }
+        return if (archived) "Archived · $text" else text
+    }
+
     /** The chooser's line under a chat: its counts, "Counting…", "Not counted" or "No photos or videos". */
     fun pickLine(photos: Int, videos: Int, known: Boolean, archived: Boolean, failed: Boolean = false): String {
         val counts = when {

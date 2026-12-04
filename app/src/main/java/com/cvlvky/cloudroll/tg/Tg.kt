@@ -162,6 +162,7 @@ object Tg {
         Db.init(appContext)
         IndexSync.init(appContext)
         SavedSync.init(appContext)
+        com.cvlvky.cloudroll.faces.FaceScan.init(appContext)
         start()
     }
 
@@ -287,6 +288,7 @@ object Tg {
                 _me.value?.id?.let {
                     IndexSync.signedIn(it)
                     SavedSync.signedIn(it)
+                    com.cvlvky.cloudroll.faces.FaceScan.signedIn(it)
                 }
                 _auth.value = Auth.Ready
                 onReady(c)
@@ -426,6 +428,7 @@ object Tg {
         Db.clearBackups()
         Db.clearSaved()
         IndexSync.forgetAccount()
+        com.cvlvky.cloudroll.faces.FaceScan.forgetAccount()
         TileCache.clear()
         // Files waiting to be saved or uploaded belong to the account signing out.
         com.cvlvky.cloudroll.transfer.SaveEngine.cancel()

@@ -133,7 +133,8 @@ object Db {
         val out = ArrayList<Position>()
         db.rawQuery(
             "SELECT key, chat_id, message_id, position, duration, updated, title FROM positions " +
-                "WHERE position > 30000 AND (duration <= 0 OR position < duration * 0.94) ORDER BY updated DESC LIMIT $limit",
+                "WHERE position > 30000 AND (duration <= 0 OR position < duration * 0.94) AND (duration <= 0 OR duration >= 600000) " +
+                "ORDER BY updated DESC LIMIT $limit",
             null,
         ).use { c -> while (c.moveToNext()) out.add(readPosition(c)) }
         return out
