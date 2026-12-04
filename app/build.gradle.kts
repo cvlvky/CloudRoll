@@ -66,9 +66,12 @@ android {
         resources.excludes += setOf("META-INF/*.version", "DebugProbesKt.bin", "META-INF/LICENSE*", "META-INF/NOTICE*")
     }
 
+    // A release build must pass lint: lintVital runs before the APK is packaged, so a fatal issue
+    // (a broken manifest, a call to an API the phone is too old for) stops the build instead of
+    // shipping. Warnings still don't block.
     lint {
-        checkReleaseBuilds = false
-        abortOnError = false
+        checkReleaseBuilds = true
+        abortOnError = true
     }
 
     // JVM tests: plain logic tests, plus Robolectric screenshots of the new screens (Roborazzi writes
