@@ -101,9 +101,9 @@ class NewScreensScreenshots {
     private fun equalizer(dark: Boolean) = shot("music_sound", dark) {
         EqualizerContent(
             layout = layout, on = true, preset = -1, levels = listOf(300, 100, -200, 400, 600), bass = 400, loud = 200,
-            skip = false, fade = true, systemPanel = true,
+            skip = false, fade = true, even = true, systemPanel = true,
             onBack = {}, onOn = {}, onPreset = {}, onCustom = {}, onLevel = { _, _ -> }, onLevelsDone = {},
-            onBass = {}, onLoud = {}, onSkip = {}, onFade = {}, onSystemPanel = {},
+            onBass = {}, onLoud = {}, onSkip = {}, onFade = {}, onEven = {}, onSystemPanel = {},
         )
     }
 

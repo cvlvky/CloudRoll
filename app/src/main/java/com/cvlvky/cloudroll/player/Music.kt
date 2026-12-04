@@ -11,6 +11,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.cvlvky.cloudroll.data.Db
 import com.cvlvky.cloudroll.data.Prefs
+import com.cvlvky.cloudroll.music.MusicLib
 import com.cvlvky.cloudroll.tg.Kind
 import com.cvlvky.cloudroll.tg.Tg
 import com.cvlvky.cloudroll.tg.TgMedia
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.pow
 
 /** What the music player is doing, for the mini player and the full player screen. */
 data class NowPlaying(
@@ -71,6 +73,10 @@ object Music {
     fun media(key: String): TgMedia? = queueMedia[key]
 
     private var lastRecorded = ""
+
+    /** The volume the song's own replay gain asks for (1 when it asks for none, or the setting is off). */
+    private var gainVolume = 1f
+    private var lastGainKey = ""
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
@@ -127,11 +133,33 @@ object Music {
             speed = p.playbackParameters.speed,
             isVideo = queueMedia[key]?.isVideo == true,
         )
+        // Even out the volume: the gain the song's own file asks for.
+        if (key.isNotEmpty() && key != lastGainKey) {
+            lastGainKey = key
+            applyGain(p, key)
+        }
         // Recently and Most played: a song counts once each time it starts playing.
         if (key.isNotEmpty() && p.isPlaying && key != lastRecorded) {
             lastRecorded = key
             if (queueMedia[key]?.isAudio == true) scope.launch { withContext(Dispatchers.IO) { runCatching { Db.recordPlay(key) } } }
         }
+    }
+
+    /**
+     * Evens out the volume: a song whose file asks for a quieter level plays quieter, so a loud
+     * master doesn't jump out of a quiet playlist. Only cuts are applied, never boosts, so nothing
+     * clips. The gain comes from the file's own tags (REPLAYGAIN_TRACK_GAIN).
+     */
+    private fun applyGain(p: Player, key: String) {
+        val db = if (Prefs.replayGain.value) MusicLib.gainOf(key) else 0f
+        gainVolume = if (db < -0.05f) 10f.pow(db / 20f).coerceIn(0.05f, 1f) else 1f
+        if (fadeJob?.isActive != true) p.volume = gainVolume
+    }
+
+    /** Re-reads the gain, for when the setting is turned on or off. */
+    fun refreshVolume() {
+        val c = controller ?: return
+        applyGain(c, _state.value.key)
     }
 
     private fun toItem(m: TgMedia): MediaItem {
@@ -165,7 +193,7 @@ object Music {
         tracks.forEach { queueMedia[it.key] = it }
         fadeJob?.cancel()
         withController(ctx) { c ->
-            c.volume = 1f
+            c.volume = gainVolume
             c.shuffleModeEnabled = shuffle
             c.setMediaItems(tracks.map(::toItem), if (shuffle) 0 else start, 0L)
             c.prepare()
@@ -182,7 +210,7 @@ object Music {
         queueMedia[m.key] = m
         fadeJob?.cancel()
         withController(ctx) { c ->
-            c.volume = 1f
+            c.volume = gainVolume
             c.shuffleModeEnabled = false
             c.setMediaItems(listOf(toItem(m)), 0, positionMs)
             c.prepare()
@@ -221,7 +249,7 @@ object Music {
                 delay(28)
             }
             c.pause()
-            c.volume = 1f
+            c.volume = gainVolume
         }
     }
 
@@ -230,7 +258,7 @@ object Music {
         val c = controller ?: return
         fadeJob?.cancel()
         if (!Prefs.fadePlay.value) {
-            c.volume = 1f
+            c.volume = gainVolume
             c.play()
             return
         }
@@ -239,7 +267,7 @@ object Music {
             c.play()
             for (i in 1..10) {
                 delay(30)
-                c.volume = i / 10f
+                c.volume = gainVolume * i / 10f
             }
         }
     }
@@ -284,7 +312,7 @@ object Music {
         fadeJob?.cancel()
         c.stop()
         c.clearMediaItems()
-        c.volume = 1f
+        c.volume = gainVolume
         cancelSleep()
     }
 

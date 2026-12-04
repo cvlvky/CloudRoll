@@ -3,7 +3,13 @@ package com.cvlvky.cloudroll.music
 import java.nio.charset.Charset
 
 /** What a song file's own tags say (only what Telegram doesn't tell: the album). */
-data class SongTags(val album: String, val albumArtist: String = "", val year: Int = 0)
+data class SongTags(
+    val album: String,
+    val albumArtist: String = "",
+    val year: Int = 0,
+    /** The gain the file asks for, in dB (negative plays it quieter), or null when it asks for none. */
+    val gainDb: Float? = null,
+)
 
 /**
  * Reads the album from the first bytes of a song file: ID3v2 (MP3), FLAC, Ogg (Vorbis and Opus)
@@ -52,6 +58,7 @@ object TagReader {
         var album = ""
         var albumArtist = ""
         var year = 0
+        var gain: Float? = null
         val idLen = if (version == 2) 3 else 4
         val headLen = if (version == 2) 6 else 10
         while (pos + headLen <= minOf(end, b.size)) {
@@ -66,20 +73,21 @@ object TagReader {
             if (size <= 0 || dataStart + size > end) break
             if (dataStart + size > b.size) {
                 // The frame goes past the bytes read.
-                return Result(tagsOf(album, albumArtist, year), album.isNotEmpty())
+                return Result(tagsOf(album, albumArtist, year, gain), album.isNotEmpty() || gain != null)
             }
             when (id) {
                 "TALB", "TAL" -> album = id3Text(b, dataStart, size)
                 "TPE2", "TP2" -> albumArtist = id3Text(b, dataStart, size)
                 "TYER", "TYE", "TDRC" -> year = id3Text(b, dataStart, size).take(4).toIntOrNull() ?: year
+                "TXXX" -> gain = gainOf(txxxValue(b, dataStart, size, "REPLAYGAIN_TRACK_GAIN")) ?: gain
             }
             pos = dataStart + size
         }
-        return Result(tagsOf(album, albumArtist, year), album.isNotEmpty() || end <= b.size)
+        return Result(tagsOf(album, albumArtist, year, gain), album.isNotEmpty() || gain != null || end <= b.size)
     }
 
-    private fun tagsOf(album: String, albumArtist: String, year: Int): SongTags? =
-        if (album.isBlank()) null else SongTags(album.trim(), albumArtist.trim(), year)
+    private fun tagsOf(album: String, albumArtist: String, year: Int, gain: Float? = null): SongTags? =
+        if (album.isBlank() && gain == null) null else SongTags(album.trim(), albumArtist.trim(), year, gain)
 
     /** An ID3 text frame: an encoding byte, then the text. */
     private fun id3Text(b: ByteArray, start: Int, size: Int): String {
@@ -128,11 +136,12 @@ object TagReader {
         var album = ""
         var albumArtist = ""
         var year = 0
+        var gain: Float? = null
         repeat(count.coerceAtMost(500)) {
-            if (pos + 4 > until) return tagsOf(album, albumArtist, year)
+            if (pos + 4 > until) return tagsOf(album, albumArtist, year, gain)
             val len = le32(b, pos).toInt()
             pos += 4
-            if (len < 0 || pos + len > until) return tagsOf(album, albumArtist, year)
+            if (len < 0 || pos + len > until) return tagsOf(album, albumArtist, year, gain)
             val c = String(b, pos, len, Charsets.UTF_8)
             pos += len
             val eq = c.indexOf('=')
@@ -143,10 +152,11 @@ object TagReader {
                     "ALBUM" -> album = value
                     "ALBUMARTIST", "ALBUM ARTIST" -> albumArtist = value
                     "DATE", "YEAR" -> year = value.take(4).toIntOrNull() ?: year
+                    "REPLAYGAIN_TRACK_GAIN" -> gain = gainOf(value) ?: gain
                 }
             }
         }
-        return tagsOf(album, albumArtist, year)
+        return tagsOf(album, albumArtist, year, gain)
     }
 
     // ---- Ogg: the comment header of Vorbis or Opus ----
