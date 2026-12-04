@@ -85,7 +85,7 @@ object LyricSource {
         }
     }
 
-    private fun find(m: TgMedia): Pair<Lyrics?, String> {
+    private suspend fun find(m: TgMedia): Pair<Lyrics?, String> {
         val fromFile = runCatching { TagReader.lyrics(prefixOf(m)) }.getOrNull().orEmpty()
         if (fromFile.isNotBlank()) {
             Lyrics.parse(fromFile)?.let { return it to "file" }
@@ -96,7 +96,7 @@ object LyricSource {
     }
 
     /** The first bytes of the song, from the phone when it is there, else downloaded and removed again. */
-    private fun prefixOf(m: TgMedia): ByteArray {
+    private suspend fun prefixOf(m: TgMedia): ByteArray {
         val local = m.file.local
         if (local.isDownloadingCompleted && local.path.isNotEmpty()) {
             readPrefixFile(local.path)?.let { return it }
