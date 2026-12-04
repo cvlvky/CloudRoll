@@ -229,7 +229,8 @@ private fun TrackPickRow(label: String, note: String?, selected: Boolean, enable
             .padding(horizontal = 8.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RadioButton(selected = selected, onClick = if (enabled) onClick else null, enabled = enabled)
+        // Always a click handler: without one the button shrinks and the rows stop lining up.
+        RadioButton(selected = selected, onClick = onClick, enabled = enabled)
         Column(Modifier.weight(1f)) {
             Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)

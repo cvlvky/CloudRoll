@@ -632,8 +632,8 @@ private fun GroupList(artists: Boolean) {
     }
     if (!artists) {
         // Album names are read from the songs' own tags while Albums is open, on Wi-Fi.
-        DisposableEffect(Unit) {
-            MusicLib.readTags(ctx)
+        DisposableEffect(chosen, hidden) {
+            MusicLib.readTags(ctx, chosen, hidden)
             onDispose { MusicLib.stopTags() }
         }
     }
@@ -641,7 +641,7 @@ private fun GroupList(artists: Boolean) {
     val note = when {
         status.syncing -> "Finding the songs in your chats… ${status.songs}"
         !artists && status.readingTags && status.tagsLeft > 0 -> "Reading album names from your songs on Wi-Fi… ${status.tagsLeft} to go"
-        !artists && status.tagsLeft > 0 -> "Album names come from the songs' own tags. They're read on Wi-Fi while this list is open."
+        !artists && status.tagsLeft > 0 -> "Album names come from the songs' own tags. A few hundred are read on Wi-Fi each time this list is open."
         else -> null
     }
     SongGroupRows(

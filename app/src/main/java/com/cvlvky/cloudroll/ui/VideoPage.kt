@@ -599,7 +599,9 @@ fun VideoPage(
     // A TV connected while this video is on screen: it carries on there.
     var lastTvPosition by remember(m.key) { mutableLongStateOf(-1L) }
     LaunchedEffect(castConnected, m.key) {
-        if (castConnected && CastSupport.castingKey.value != m.key) {
+        // GIFs and short clips stay on the phone.
+        val worthCasting = m.kind != Kind.GIF && (m.duration >= 60 || m.duration == 0)
+        if (castConnected && worthCasting && CastSupport.castingKey.value != m.key) {
             val title = TgMovies.parsedOf(m)?.title ?: m.displayName
             if (CastSupport.play(ctx, m, title, player.currentPosition)) {
                 player.pause()

@@ -46,12 +46,13 @@ object UidFill {
                             when (val r = c.getMessages(chatId = chat, messageIds = part.toLongArray())) {
                                 is TdlResult.Success -> part.forEachIndexed { i, id ->
                                     val media = r.result.messages.getOrNull(i)?.toMedia()
-                                    uids[id] = media?.file?.remote?.uniqueId?.ifBlank { null } ?: "-"
+                                    // A message with no file gets a mark of its own, so it never matches another.
+                                    uids[id] = media?.file?.remote?.uniqueId?.ifBlank { null } ?: "none:$chat:$id"
                                 }
                                 is TdlResult.Failure -> {
                                     if (r.code == 400 || r.code == 404) {
                                         // The chat is gone: nothing to compare these with.
-                                        part.forEach { uids[it] = "-" }
+                                        part.forEach { uids[it] = "none:$chat:$it" }
                                     } else {
                                         // Telegram busy: these are tried again after a rest.
                                         delay(20_000)

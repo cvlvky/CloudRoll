@@ -374,7 +374,7 @@ object GalleryDb {
 
     fun countWithoutUid(): Int = db.rawQuery("SELECT COUNT(*) FROM media WHERE uid = ''", null).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
 
-    /** Saves file ids; a message that is gone gets "-" so it isn't asked for again. */
+    /** Saves file ids; a message that is gone gets a mark of its own so it isn't asked for again. */
     fun setUids(chatId: Long, uids: Map<Long, String>) {
         if (uids.isEmpty()) return
         val d = db

@@ -56,6 +56,9 @@ object MusicLib {
     private const val TAG = "MusicLib"
     private const val PREFIX = 128L * 1024
 
+    /** Songs read for album names each time Albums is opened (about 0.1 to 0.5 MB each). */
+    private const val PER_VISIT = 300
+
     data class Status(val syncing: Boolean = false, val songs: Int = 0, val readingTags: Boolean = false, val tagsLeft: Int = 0)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -193,16 +196,23 @@ object MusicLib {
         return out
     }
 
-    /** Songs whose album tags haven't been read, newest first, as (chat, message). */
-    private fun untagged(limit: Int): List<Pair<Long, Long>> {
+    /** "AND chat_id …" for the chats Music shows (all when [chats] is empty), without hidden ones. */
+    private fun scopeSql(chats: Set<Long>, hidden: Set<Long>): String = buildString {
+        if (chats.isNotEmpty()) append(" AND chat_id IN (${chats.joinToString(",")})")
+        if (hidden.isNotEmpty()) append(" AND chat_id NOT IN (${hidden.joinToString(",")})")
+    }
+
+    /** Songs in scope whose album tags haven't been read, newest first, as (chat, message). */
+    private fun untagged(limit: Int, chats: Set<Long>, hidden: Set<Long>): List<Pair<Long, Long>> {
         val out = ArrayList<Pair<Long, Long>>()
-        db.rawQuery("SELECT chat_id, msg_id FROM songs WHERE tags = 0 ORDER BY date DESC LIMIT $limit", null).use { c ->
+        db.rawQuery("SELECT chat_id, msg_id FROM songs WHERE tags = 0${scopeSql(chats, hidden)} ORDER BY date DESC LIMIT $limit", null).use { c ->
             while (c.moveToNext()) out += c.getLong(0) to c.getLong(1)
         }
         return out
     }
 
-    private fun untaggedCount(): Int = db.rawQuery("SELECT COUNT(*) FROM songs WHERE tags = 0", null).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+    private fun untaggedCount(chats: Set<Long>, hidden: Set<Long>): Int =
+        db.rawQuery("SELECT COUNT(*) FROM songs WHERE tags = 0${scopeSql(chats, hidden)}", null).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
 
     // ---- Grouping (pure, tested) ----
 
@@ -357,18 +367,21 @@ object MusicLib {
     }
 
     /**
-     * Reads album names from the first bytes of songs not read yet (Wi-Fi only, while Albums is on
-     * screen). Songs already on the phone are read without downloading.
+     * Reads album names from the first bytes of songs not read yet, in the chats Music shows (Wi-Fi
+     * only, while Albums is on screen, at most [PER_VISIT] songs each time). Songs already on the
+     * phone are read without downloading.
      */
-    fun readTags(ctx: Context) {
+    fun readTags(ctx: Context, chats: Set<Long>, hidden: Set<Long>) {
         if (!ready || tagJob?.isActive == true) return
         tagJob = scope.launch {
-            _status.update { it.copy(readingTags = true, tagsLeft = untaggedCount()) }
+            _status.update { it.copy(readingTags = true, tagsLeft = untaggedCount(chats, hidden)) }
+            var done = 0
             try {
-                while (currentCoroutineContext().isActive) {
+                while (currentCoroutineContext().isActive && done < PER_VISIT) {
                     if (!onWifi(ctx)) break
-                    val batch = untagged(50)
+                    val batch = untagged(50, chats, hidden)
                     if (batch.isEmpty()) break
+                    done += batch.size
                     var changed = false
                     for ((chat, groupIds) in batch.groupBy({ it.first }, { it.second })) {
                         val c = Tg.client ?: return@launch
@@ -391,13 +404,13 @@ object MusicLib {
                             }
                         }
                     }
-                    _status.update { it.copy(tagsLeft = untaggedCount()) }
+                    _status.update { it.copy(tagsLeft = untaggedCount(chats, hidden)) }
                     if (changed) _version.value++
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Reading album names failed", e)
             } finally {
-                _status.update { it.copy(readingTags = false, tagsLeft = runCatching { untaggedCount() }.getOrDefault(0)) }
+                _status.update { it.copy(readingTags = false, tagsLeft = runCatching { untaggedCount(chats, hidden) }.getOrDefault(0)) }
             }
         }
     }
