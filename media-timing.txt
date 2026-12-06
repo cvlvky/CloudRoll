@@ -1,0 +1,1 @@
+Chooser for Music or Video songs, 3,000 chats: 4 ms. Movies library from 20,000 long videos: 330 ms (11994 films).

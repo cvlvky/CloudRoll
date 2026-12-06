@@ -1,0 +1,1 @@
+Show each photo once, 60,000 photos (12,000 forwarded copies): 402 ms on the test machine, 48200 shown.
