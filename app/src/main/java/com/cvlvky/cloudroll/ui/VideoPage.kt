@@ -113,6 +113,7 @@ import com.cvlvky.cloudroll.util.Fmt
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import com.cvlvky.cloudroll.player.PlayerLook
 
 /** The container type for the player, from Telegram's MIME type or the file name. */
 fun streamType(m: TgMedia): String? {
@@ -264,6 +265,7 @@ private class VideoTouch(
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
             val start = e1 ?: return false
             if (hud.fast || pinching()) return false
+            val gain = PlayerLook.gestureGain(Prefs.gestureSensitivity.value)
             val dx = e2.x - start.x
             val dy = e2.y - start.y
             if (mode == Mode.NONE) {
@@ -284,12 +286,12 @@ private class VideoTouch(
             val h = view.height.toFloat().coerceAtLeast(1f)
             when (mode) {
                 Mode.BRIGHTNESS -> {
-                    val b = (startValue - dy / h * 1.3f).coerceIn(0.01f, 1f)
+                    val b = (startValue - dy / h * 1.3f * gain).coerceIn(0.01f, 1f)
                     setBrightness(b)
                     hud.show(Icons.Filled.Brightness6, "Brightness ${(b * 100).roundToInt()}%", b)
                 }
                 Mode.VOLUME -> {
-                    val v = (startValue - dy / h * 1.6f).coerceIn(0f, 2f)
+                    val v = (startValue - dy / h * 1.6f * gain).coerceIn(0f, 2f)
                     setVolume(v)
                     val icon = if (v <= 0f) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp
                     if (v <= 1f) {
@@ -300,7 +302,7 @@ private class VideoTouch(
                 }
                 Mode.SEEK -> {
                     val dur = player.duration
-                    val span = minOf(dur, 3 * 60_000L).toFloat()
+                    val span = minOf(dur, (3 * 60_000L * gain).toLong()).toFloat()
                     val target = (seekFrom + (dx / view.width.toFloat().coerceAtLeast(1f)) * span).toLong().coerceIn(0L, dur)
                     seekTarget = target
                     val diff = (target - seekFrom) / 1000
@@ -404,25 +406,32 @@ private class VideoTouch(
     }
 }
 
-/** Subtitles as chosen in Settings: size, and a dark box behind them or an outline. */
+/** Subtitles as chosen in Settings and in the player: size, colour, box and height. */
 @OptIn(UnstableApi::class)
-fun styleSubtitles(view: PlayerView, size: Int = Prefs.subSize.value, box: Boolean = Prefs.subBox.value) {
+fun styleSubtitles(
+    view: PlayerView,
+    size: Int = Prefs.subSize.value,
+    box: Boolean = Prefs.subBox.value,
+    color: Int = Prefs.subColor.value,
+    background: Int = Prefs.subBg.value,
+    position: Int = Prefs.subPos.value,
+) {
     val sv: SubtitleView = view.subtitleView ?: return
-    val scale = when (size) {
-        0 -> 0.8f
-        2 -> 1.3f
-        3 -> 1.6f
-        else -> 1f
-    }
-    sv.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * scale)
+    val fill = PlayerLook.subtitleBackground(if (box) background else 0)
+    sv.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * PlayerLook.subtitleScale(size))
     sv.setApplyEmbeddedStyles(false)
     sv.setStyle(
-        if (box) {
-            CaptionStyleCompat(android.graphics.Color.WHITE, 0x99000000.toInt(), android.graphics.Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_NONE, android.graphics.Color.BLACK, null)
-        } else {
-            CaptionStyleCompat(android.graphics.Color.WHITE, android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_OUTLINE, android.graphics.Color.BLACK, null)
-        },
+        CaptionStyleCompat(
+            color,
+            fill,
+            android.graphics.Color.TRANSPARENT,
+            // Without a box the text needs an outline to stay readable over a bright scene.
+            if (fill != 0) CaptionStyleCompat.EDGE_TYPE_NONE else CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+            android.graphics.Color.BLACK,
+            null,
+        ),
     )
+    sv.setBottomPaddingFraction(PlayerLook.subtitleBottom(position))
 }
 
 /** A name for a sound or subtitle format people know ("Dolby Digital", "DTS"). */
@@ -490,6 +499,21 @@ fun VideoPage(
             playWhenReady = true
         }
     }
+    val subDelay by Prefs.subDelay.flow.collectAsState()
+    var appliedDelay by remember(m.key) { mutableIntStateOf(subDelay) }
+    LaunchedEffect(subDelay) {
+        if (subDelay == appliedDelay) return@LaunchedEffect
+        // Debounced: a few taps on the delay button reopen the film once.
+        delay(400)
+        appliedDelay = subDelay
+        val at = player.currentPosition
+        val playing = player.playWhenReady
+        player.setMediaItem(MediaItem.fromUri(tdFileUri(m.file.id, streamType(m))))
+        player.seekTo(at)
+        player.prepare()
+        player.playWhenReady = playing
+    }
+
     val boost = remember(m.key) { Boost(player) }
     val hud = remember(m.key) { VideoHud() }
     var view by remember(m.key) { mutableStateOf<PlayerView?>(null) }
@@ -498,6 +522,9 @@ fun VideoPage(
     val gestures by Prefs.videoGestures.flow.collectAsState()
     val subSize by Prefs.subSize.flow.collectAsState()
     val subBox by Prefs.subBox.flow.collectAsState()
+    val subColor by Prefs.subColor.flow.collectAsState()
+    val subBg by Prefs.subBg.flow.collectAsState()
+    val subPos by Prefs.subPos.flow.collectAsState()
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val seekSwipe by rememberUpdatedState(landscape)
     var lockButton by remember { mutableStateOf(false) }
@@ -678,7 +705,7 @@ fun VideoPage(
                 if (locked) it.hideController()
                 it.setOnTouchListener(if (showControls && (gestures || locked) && !castingHere) touch else null)
                 // Again when changed in the sound and subtitles sheet.
-                styleSubtitles(it, subSize, subBox)
+                styleSubtitles(it, subSize, subBox, subColor, subBg, subPos)
             },
             modifier = Modifier.fillMaxSize(),
         )

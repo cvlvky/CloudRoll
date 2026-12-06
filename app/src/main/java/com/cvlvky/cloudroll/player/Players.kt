@@ -34,7 +34,13 @@ object Players {
     /** A player for one video in the viewer. */
     fun video(ctx: Context): ExoPlayer {
         val p = ExoPlayer.Builder(ctx, renderers(ctx))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(ctx, TdDataSource.Factory())))
+            // Subtitles are shifted as Media3 parses them, which covers the film's own tracks and
+            // a subtitle file picked from a chat alike. The delay is read per parse, so a change
+            // in the player reaches the next parse without rebuilding the player.
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(DefaultDataSource.Factory(ctx, TdDataSource.Factory()))
+                    .setSubtitleParserFactory(OffsetSubtitleParserFactory { Prefs.subDelay.value.toLong() }),
+            )
             .setSeekBackIncrementMs(Prefs.seekStep.value * 1000L)
             .setSeekForwardIncrementMs(Prefs.seekStep.value * 1000L)
             .build()

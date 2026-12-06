@@ -643,6 +643,32 @@ fun KeyDialog(title: String, hint: String, initial: String, link: String, onDism
     )
 }
 
+/** How far one swipe goes. Reads the preference itself, so the row works wherever it is drawn. */
+@Composable
+private fun GestureSensitivityRow() {
+    var open by remember { mutableStateOf(false) }
+    val sensitivity by Prefs.gestureSensitivity.flow.collectAsState()
+    ActionRow(
+        Icons.Filled.Swipe,
+        "Swipe sensitivity",
+        GESTURE_LEVELS.getOrElse(sensitivity.coerceIn(0, GESTURE_LEVELS.lastIndex)) { "Normal" } +
+            ". How far a swipe moves brightness, volume and the seek bar",
+    ) { open = true }
+    if (open) {
+        ChoiceDialog(
+            "Swipe sensitivity",
+            GESTURE_LEVELS,
+            sensitivity.coerceIn(0, GESTURE_LEVELS.lastIndex),
+            onDismiss = { open = false },
+        ) {
+            Prefs.gestureSensitivity.value = it
+            open = false
+        }
+    }
+}
+
+private val GESTURE_LEVELS = listOf("Gentle", "Normal", "Quick")
+
 /** Settings → Video player (also drawn in tests). */
 @Composable
 fun VideoSettings(
@@ -675,6 +701,7 @@ fun VideoSettings(
         gestures,
     ) { Prefs.videoGestures.value = it }
     ActionRow(Icons.Filled.FastForward, "Double tap skips", "$seekStep seconds", onStep)
+    GestureSensitivityRow()
     SwitchRow(Icons.Filled.ScreenRotation, "Turn the screen for films", "Films and episodes made sideways turn the phone sideways by themselves", autoRotate) {
         Prefs.autoRotate.value = it
     }

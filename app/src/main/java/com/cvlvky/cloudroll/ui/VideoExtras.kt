@@ -26,6 +26,9 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import com.cvlvky.cloudroll.data.Prefs
 import kotlinx.coroutines.delay
+import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material3.MaterialTheme
+import com.cvlvky.cloudroll.player.PlayerLook
 
 /**
  * How fast the video plays. The same idea as the speed buttons in the open-source players Next
@@ -114,11 +117,61 @@ fun VideoSleepButton(player: Player, modifier: Modifier = Modifier) {
     }
 }
 
-/** The speed and sleep buttons over a video, shown with the controls. */
+/**
+ * Subtitles, live: how late they run, how big they are, their colour, the box behind them and how
+ * high they sit. The delay needs no button of its own: when it changes, the video page reopens the
+ * film at the same second so the new timing is parsed.
+ */
+@Composable
+fun VideoSubtitleButton(modifier: Modifier = Modifier) {
+    var open by remember { mutableStateOf(false) }
+    val delay by Prefs.subDelay.flow.collectAsState()
+    val size by Prefs.subSize.flow.collectAsState()
+    val color by Prefs.subColor.flow.collectAsState()
+    val background by Prefs.subBg.flow.collectAsState()
+    val position by Prefs.subPos.flow.collectAsState()
+    Box(modifier) {
+        OutlinedButton(onClick = { open = true }) {
+            Icon(Icons.Filled.Subtitles, null, Modifier.size(18.dp))
+            Text(if (delay == 0) "  Subtitles" else "  ${PlayerLook.delayLabel(delay)}")
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            Header("Timing: ${PlayerLook.delayLabel(delay)}")
+            Item("Later by 0.5 s") { Prefs.subDelay.value = PlayerLook.clampDelay(delay + 500) }
+            Item("Sooner by 0.5 s") { Prefs.subDelay.value = PlayerLook.clampDelay(delay - 500) }
+            Item("Back in step", enabled = delay != 0) { Prefs.subDelay.value = 0 }
+            Header("Size")
+            SUB_SIZES.forEachIndexed { i, name -> Item(name, chosen = size == i) { Prefs.subSize.value = i } }
+            Header("Colour")
+            SUB_COLORS.forEach { (name, value) -> Item(name, chosen = color == value) { Prefs.subColor.value = value } }
+            Header("Behind the text")
+            SUB_BOXES.forEach { (name, value) -> Item(name, chosen = background == value) { Prefs.subBg.value = value } }
+            Header("Height")
+            SUB_POSITIONS.forEachIndexed { i, name -> Item(name, chosen = position == i) { Prefs.subPos.value = i } }
+        }
+    }
+}
+
+private val SUB_COLORS = listOf("White" to 0xFFFFFFFF.toInt(), "Yellow" to 0xFFFFEB3B.toInt(), "Cyan" to 0xFF80DEEA.toInt())
+private val SUB_BOXES = listOf("None" to 0, "Light" to 35, "Dark" to 60, "Solid" to 85)
+private val SUB_POSITIONS = listOf("Low", "Normal", "High")
+
+@Composable
+private fun androidx.compose.foundation.layout.ColumnScope.Header(text: String) {
+    DropdownMenuItem(text = { Text(text, style = MaterialTheme.typography.labelMedium) }, onClick = {}, enabled = false)
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.ColumnScope.Item(text: String, chosen: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    DropdownMenuItem(text = { Text(if (chosen) "\u2713 $text" else text) }, onClick = onClick, enabled = enabled)
+}
+
+/** The speed, sleep and subtitle buttons over a video, shown with the controls. */
 @Composable
 fun VideoExtrasRow(player: Player, modifier: Modifier = Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         VideoSpeedButton(player)
+        VideoSubtitleButton()
         VideoSleepButton(player)
     }
 }

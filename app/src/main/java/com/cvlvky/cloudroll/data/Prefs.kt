@@ -149,6 +149,21 @@ object Prefs {
     val videoSpeed = int("video_speed", 100)
     /** Seconds a double tap skips. */
     val seekStep = int("seek_step", 10)
+
+    /** Subtitle delay in milliseconds: positive makes the text appear later than the voices. */
+    val subDelay = int("sub_delay", 0)
+
+    /** Subtitle text colour, as ARGB. */
+    val subColor = int("sub_color", 0xFFFFFFFF.toInt())
+
+    /** How dark the box behind subtitles is, in per cent; 0 turns the box off. */
+    val subBg = int("sub_bg", 60)
+
+    /** How high subtitles sit: 0 low, 1 where Media3 puts them, 2 high. */
+    val subPos = int("sub_pos", 1)
+
+    /** How far one swipe moves brightness, volume and the seek bar: 0 slow, 1 normal, 2 fast. */
+    val gestureSensitivity = int("gesture_sensitivity", 1)
     /** Films turn the screen sideways by themselves. */
     val autoRotate = bool("auto_rotate", true)
     /** A video's sound keeps playing when the screen turns off or you leave the app. */
