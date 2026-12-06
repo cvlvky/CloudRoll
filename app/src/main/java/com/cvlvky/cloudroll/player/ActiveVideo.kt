@@ -5,12 +5,12 @@ import android.app.PictureInPictureParams
 import android.os.Build
 import android.util.Rational
 import androidx.compose.runtime.mutableStateOf
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.common.Player
 import com.cvlvky.cloudroll.data.Prefs
 
 /** The video playing in the viewer, so the app can shrink it into picture-in-picture. */
 object ActiveVideo {
-    var player: ExoPlayer? = null
+    var player: Player? = null
         private set
     private var width = 16
     private var height = 9
@@ -18,7 +18,7 @@ object ActiveVideo {
     /** True while the app shows only the video in a small window. */
     val inPip = mutableStateOf(false)
 
-    fun set(player: ExoPlayer?, width: Int, height: Int) {
+    fun set(player: Player?, width: Int, height: Int) {
         this.player = player
         if (width > 0 && height > 0) {
             this.width = width
@@ -26,7 +26,7 @@ object ActiveVideo {
         }
     }
 
-    fun clear(player: ExoPlayer) {
+    fun clear(player: Player) {
         if (this.player === player) this.player = null
     }
 

@@ -187,7 +187,9 @@ private fun pairsOf(keys: Collection<String>): List<Pair<Long, Long>> = keys.map
 @Composable
 private fun debouncedVersion(): Long {
     val flow = remember { IndexSync.version.debounce(700) }
-    val v by flow.collectAsState(IndexSync.version.value)
+    // Read the starting value once, in remember, rather than during every composition.
+    val start = remember { IndexSync.version.value }
+    val v by flow.collectAsState(start)
     return v
 }
 

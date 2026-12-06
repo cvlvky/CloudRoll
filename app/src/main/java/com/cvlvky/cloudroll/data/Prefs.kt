@@ -56,6 +56,10 @@ object Prefs {
     // Appearance: 0 follows the phone, 1 light, 2 dark.
     val theme = int("theme", 0)
     val dynamicColor = bool("dynamic_color", true)
+    /** True black surfaces behind the content, for OLED screens. */
+    val amoled = bool("amoled_black", true)
+    /** Which accent colour the theme uses; see [com.cvlvky.cloudroll.ui.Accents]. */
+    val accent = int("accent_color", 0)
 
     // Privacy
     val appLock = bool("app_lock", false)
@@ -160,6 +164,37 @@ object Prefs {
         if (!s.remove(key)) s.add(key)
         favourites.value = s
     }
+
+    // Music player
+    /** Playback speed as a percentage (50 to 250). */
+    val musicSpeedPct = int("music_speed_pct", 100)
+    /** Seconds of fade between tracks; 0 turns it off. */
+    val crossfadeSec = int("music_crossfade_sec", 0)
+    /** The equalizer, bass and loudness settings, as JSON. */
+    val fxState = str("fx_state", "")
+    /** Presets the listener saved, as JSON. */
+    val fxPresets = str("fx_presets", "")
+
+    // Video player. Aspect and speed are remembered so the next video opens the same way.
+    val videoAspect = int("video_aspect", 0)
+    /** Playback speed as a percentage (25 to 300). */
+    val videoSpeedPct = int("video_speed_pct", 100)
+    /** Seconds one double-tap, and one press of the seek buttons, moves. */
+    val seekStepSec = int("seek_step_sec", 10)
+    /** 0 slow, 1 normal, 2 fast: how much of the film a full-width swipe covers. */
+    val gestureSensitivity = int("gesture_sensitivity", 1)
+    /** Subtitle delay in milliseconds: positive makes the text appear later. */
+    val subDelayMs = int("sub_delay_ms", 0)
+    /** Subtitle text size, colour, background and height, as percentages of the defaults. */
+    val subSizePct = int("sub_size_pct", 100)
+    val subColor = int("sub_color", 0)
+    val subBgPct = int("sub_bg_pct", 55)
+    val subPosPct = int("sub_pos_pct", 8)
+    /** The audio and subtitle languages last chosen; empty means let the file decide. */
+    val audioLang = str("audio_lang", "")
+    val textLang = str("text_lang", "")
+    /** Subtitle files picked from a chat, one per video: "chat:msg|chatId|msgId|mime|name". */
+    val subtitleFiles = strings("subtitle_files")
 
     /** What belongs to the signed-in account only, cleared when signing out. */
     fun clearAccountData() {

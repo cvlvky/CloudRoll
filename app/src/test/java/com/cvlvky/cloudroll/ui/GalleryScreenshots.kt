@@ -110,15 +110,16 @@ class GalleryScreenshots {
         )
     }
 
-    private fun shot(name: String, dark: Boolean, content: @Composable () -> Unit) {
+    private fun shot(name: String, dark: Boolean, amoled: Boolean = false, content: @Composable () -> Unit) {
         captureRoboImage("build/outputs/roborazzi/$name.png") {
-            PreviewTheme(dark) {
+            PreviewTheme(dark, amoled) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { content() }
             }
         }
     }
 
-    private fun photos(dark: Boolean) = shot(if (dark) "gallery_photos_dark" else "gallery_photos_light", dark) {
+    private fun photos(dark: Boolean, amoled: Boolean = false) =
+        shot(if (amoled) "gallery_photos_amoled" else if (dark) "gallery_photos_dark" else "gallery_photos_light", dark, amoled) {
         val rows = fakeRows(videos = false)
         val layout = GridLayout.build(rows, Group.DAY, ZoneOffset.UTC, today, Locale.UK)
         val onThisDay = RowSet.of(
@@ -235,6 +236,7 @@ class GalleryScreenshots {
     @Test fun photosLight() = photos(false)
 
     @Test fun photosDark() = photos(true)
+    @Test fun photosAmoled() = photos(true, amoled = true)
 
     @Test fun videosSelectingLight() = videosSelecting(false)
 

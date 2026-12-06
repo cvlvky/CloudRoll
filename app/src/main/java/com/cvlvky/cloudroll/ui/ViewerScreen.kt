@@ -94,6 +94,8 @@ import com.cvlvky.cloudroll.movies.ReelPulse
 import com.cvlvky.cloudroll.movies.TgMovies
 import com.cvlvky.cloudroll.movies.TitleParser
 import com.cvlvky.cloudroll.player.ActiveVideo
+import com.cvlvky.cloudroll.player.Subtitles
+import com.cvlvky.cloudroll.player.VideoPlayback
 import com.cvlvky.cloudroll.tg.Kind
 import com.cvlvky.cloudroll.tg.MediaFilter
 import com.cvlvky.cloudroll.tg.Repo
@@ -103,6 +105,7 @@ import com.cvlvky.cloudroll.tg.TgMedia
 import com.cvlvky.cloudroll.tg.guessMime
 import com.cvlvky.cloudroll.tg.tdFileUri
 import com.cvlvky.cloudroll.transfer.SaveEngine
+import com.cvlvky.cloudroll.ui.viewer.VideoPlayerPage
 import com.cvlvky.cloudroll.util.Fmt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -186,15 +189,43 @@ fun ViewerScreen(listId: Int, start: Int) {
         ) { page ->
             val m = list[page]
             if (m.isVideo) {
-                VideoPage(
-                    m,
+                VideoPlayerPage(
+                    m = m,
                     active = pager.currentPage == page,
-                    showControls = !inPip,
-                    onControls = { chrome = it },
+                    hasPrev = page > 0,
+                    hasNext = page < list.lastIndex,
+                    onPrev = { scope.launch { pager.animateScrollToPage(page - 1) } },
+                    onNext = { scope.launch { pager.animateScrollToPage(page + 1) } },
                     onEnded = {
                         // Video songs play one after another.
                         if (playAll && pager.currentPage == page && page < list.lastIndex) scope.launch { pager.animateScrollToPage(page + 1) }
                     },
+                    onBack = { Nav.back() },
+                    onFindSubtitle = { subtitlesFor = m },
+                    onSave = {
+                        if (!m.canSave) toast(ctx, "This chat does not allow saving")
+                        else {
+                            SaveEngine.enqueue(ctx, listOf(m), Tg.chatTitle(m.chatId))
+                            toast(ctx, "Saving to your phone")
+                        }
+                    },
+                    onShare = {
+                        if (!m.canSave) toast(ctx, "This chat does not allow sharing")
+                        else scope.launch {
+                            toast(ctx, "Getting the file…")
+                            val path = Tg.localPath(m.file, 16)
+                            if (path != null) shareFile(ctx, path, m.mime) else toast(ctx, "Download failed")
+                        }
+                    },
+                    onInfo = { info = m },
+                    onChat = { Nav.go(Screen.ChatMedia(m.chatId)) },
+                    onTelegram = {
+                        scope.launch {
+                            val link = Repo.messageLink(m.chatId, m.messageId) ?: Repo.chatLink(m.chatId)
+                            if (link != null) openUrl(ctx, link) else toast(ctx, "Telegram has no link for this message")
+                        }
+                    },
+                    onChrome = { chrome = it },
                 )
             } else {
                 PhotoPage(
@@ -207,7 +238,7 @@ fun ViewerScreen(listId: Int, start: Int) {
                 )
             }
         }
-        if (chrome && !inPip) {
+        if (chrome && !inPip && !current.isVideo) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -382,169 +413,9 @@ private fun PhotoPage(m: TgMedia, onTap: () -> Unit, onZoom: (Boolean) -> Unit) 
     }
 }
 
-/** The container type for the player, from Telegram's MIME type or the file name. */
-private fun streamType(m: TgMedia): String? {
-    val t = if (m.mime.isBlank() || m.mime == "application/octet-stream") guessMime(m.fileName) else m.mime
-    return t.takeIf { it.startsWith("video/") || it.startsWith("audio/") }
-}
-
 /** How many viewers are on screen (two for a moment while one slides out and another in). */
 private object ViewerBars {
     var open = 0
-}
-
-private fun savePosition(m: TgMedia, player: Player) {
-    if (m.kind == Kind.GIF) return
-    val pos = player.currentPosition
-    val dur = player.duration.takeIf { it > 0 } ?: 0L
-    if (pos <= 0) return
-    // Songs and clips start from the beginning each time, and stay out of Continue watching.
-    if (dur in 1 until 10 * 60_000L) {
-        Db.removePosition(m.key)
-        return
-    }
-    if (dur > 0 && pos >= dur * 0.94) {
-        Db.removePosition(m.key)
-        return
-    }
-    val title = TgMovies.parsedOf(m)?.title ?: m.displayName
-    Db.savePosition(m.key, m.chatId, m.messageId, pos, dur, title)
-}
-
-@OptIn(UnstableApi::class)
-@Composable
-private fun VideoPage(m: TgMedia, active: Boolean, showControls: Boolean, onControls: (Boolean) -> Unit, onEnded: () -> Unit = {}) {
-    val endedNow by rememberUpdatedState(onEnded)
-    val ctx = LocalContext.current
-    val activity = ctx as? Activity
-    if (!active) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            TdImage(m.thumb, m.mini, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-        }
-        return
-    }
-    var resumedAt by remember(m.key) { mutableLongStateOf(0L) }
-    var ended by remember(m.key) { mutableStateOf(false) }
-    var film by remember(m.key) { mutableStateOf<Match?>(null) }
-    val player = remember(m.key) {
-        ExoPlayer.Builder(ctx)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(ctx, TdDataSource.Factory())))
-            .build()
-            .apply {
-                setMediaItem(MediaItem.fromUri(tdFileUri(m.file.id, streamType(m))))
-                repeatMode = if (m.kind == Kind.GIF) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-                val saved = if (Prefs.resumeVideos.value && m.kind != Kind.GIF) Db.position(m.key) else null
-                if (saved != null && saved.position > 30_000 && (saved.duration <= 0 || saved.position < saved.duration - 60_000)) {
-                    seekTo(saved.position)
-                    resumedAt = saved.position
-                }
-                prepare()
-                playWhenReady = true
-            }
-    }
-    DisposableEffect(m.key) {
-        ActiveVideo.set(player, m.width, m.height)
-        val listener = object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                ActiveVideo.sync(activity, isPlaying)
-            }
-
-            override fun onVideoSizeChanged(videoSize: VideoSize) {
-                if (videoSize.width > 0 && videoSize.height > 0) ActiveVideo.set(player, videoSize.width, videoSize.height)
-            }
-
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED && m.kind != Kind.GIF) {
-                    Db.removePosition(m.key)
-                    ended = true
-                    endedNow()
-                }
-            }
-        }
-        player.addListener(listener)
-        onDispose {
-            savePosition(m, player)
-            player.removeListener(listener)
-            ActiveVideo.clear(player)
-            // The next video may already be playing (Play all, or screens overlapping as they slide).
-            ActiveVideo.sync(activity, ActiveVideo.isPlaying())
-            player.release()
-        }
-    }
-    LaunchedEffect(m.key) {
-        while (true) {
-            delay(5_000)
-            if (player.isPlaying) savePosition(m, player)
-        }
-    }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-        savePosition(m, player)
-        player.pause()
-    }
-    LaunchedEffect(resumedAt) {
-        if (resumedAt > 0) {
-            delay(6_000)
-            resumedAt = 0
-        }
-    }
-    LaunchedEffect(ended) {
-        if (ended && ReelPulse.installed(ctx)) film = TgMovies.matchFor(m)
-    }
-    Box(Modifier.fillMaxSize()) {
-        AndroidView(
-            factory = { c ->
-                PlayerView(c).apply {
-                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                    setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
-                    setShowSubtitleButton(true)
-                    setBackgroundColor(android.graphics.Color.BLACK)
-                    setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v -> onControls(v == View.VISIBLE) })
-                    setFullscreenButtonClickListener { full ->
-                        activity?.requestedOrientation =
-                            if (full) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                    }
-                    this.player = player
-                }
-            },
-            update = {
-                it.player = player
-                it.useController = showControls
-            },
-            modifier = Modifier.fillMaxSize(),
-        )
-        if (resumedAt > 0 && showControls) {
-            Card(
-                Modifier
-                    .align(Alignment.Center)
-                    .padding(24.dp),
-                shape = RoundedCornerShape(12.dp),
-            ) {
-                Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Resumed at ${Fmt.durationMs(resumedAt)}")
-                    TextButton(onClick = {
-                        player.seekTo(0)
-                        resumedAt = 0
-                    }) { Text("Start over") }
-                }
-            }
-        }
-        val f = film
-        if (ended && f != null && showControls) {
-            Card(Modifier.align(Alignment.Center).padding(24.dp)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Finished ${f.title}?", style = MaterialTheme.typography.titleMedium)
-                    Text("Log it and rate it in your ReelPulse diary.", style = MaterialTheme.typography.bodySmall)
-                    Row {
-                        TextButton(onClick = {
-                            ReelPulse.open(ctx, f.tmdbId)
-                            film = null
-                        }) { Text("Open in ReelPulse") }
-                        TextButton(onClick = { film = null }) { Text("Not now") }
-                    }
-                }
-            }
-        }
-    }
 }
 
 /** Subtitle files posted in the same chat, best name match first. */
@@ -576,17 +447,12 @@ private fun SubtitleDialog(m: TgMedia, onDismiss: () -> Unit) {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    scope.launch {
-                                        val path = Tg.localPath(s.file, 24)
-                                        val player = ActiveVideo.player
-                                        if (path == null || player == null) {
-                                            toast(ctx, "Couldn't load that subtitle")
-                                        } else {
-                                            applySubtitle(player, path, s.fileName.substringAfterLast('.', "srt").lowercase())
-                                            toast(ctx, "Subtitles on")
-                                        }
-                                        onDismiss()
-                                    }
+                                    VideoPlayback.useSubtitle(
+                                        m,
+                                        Subtitles.Entry(m.key, s.chatId, s.messageId, s.mime.ifBlank { Subtitles.mimeOf(s.fileName) }, s.fileName),
+                                    )
+                                    toast(ctx, "Subtitles on")
+                                    onDismiss()
                                 }
                                 .padding(vertical = 10.dp),
                             maxLines = 2,
@@ -598,25 +464,6 @@ private fun SubtitleDialog(m: TgMedia, onDismiss: () -> Unit) {
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
     )
-}
-
-@OptIn(UnstableApi::class)
-private fun applySubtitle(player: ExoPlayer, path: String, ext: String) {
-    val mime = when (ext) {
-        "vtt" -> MimeTypes.TEXT_VTT
-        "ass", "ssa" -> MimeTypes.TEXT_SSA
-        else -> MimeTypes.APPLICATION_SUBRIP
-    }
-    val current = player.currentMediaItem ?: return
-    val position = player.currentPosition
-    val sub = MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(File(path)))
-        .setMimeType(mime)
-        .setLanguage("und")
-        .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-        .build()
-    player.setMediaItem(current.buildUpon().setSubtitleConfigurations(listOf(sub)).build(), position)
-    player.prepare()
-    player.play()
 }
 
 /** Details of a photo or video, with the camera and place for original photos. */

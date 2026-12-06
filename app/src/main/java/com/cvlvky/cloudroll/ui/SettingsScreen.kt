@@ -13,6 +13,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Brightness6
+import androidx.compose.material.icons.filled.ColorLens
+import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.CloudUpload
@@ -81,6 +83,9 @@ fun SettingsScreen() {
     val me by Tg.me.collectAsState()
     val theme by Prefs.theme.flow.collectAsState()
     val dynamic by Prefs.dynamicColor.flow.collectAsState()
+    val amoled by Prefs.amoled.flow.collectAsState()
+    val accent by Prefs.accent.flow.collectAsState()
+    var accentDialog by remember { mutableStateOf(false) }
     val lock by Prefs.appLock.flow.collectAsState()
     val hidden by Prefs.hiddenChats.flow.collectAsState()
     val limit by Prefs.cacheLimitGb.flow.collectAsState()
@@ -134,6 +139,10 @@ fun SettingsScreen() {
             SwitchRow(Icons.Filled.Palette, "Colours from the wallpaper", "Use Android's colours from your wallpaper (Android 12 and newer)", dynamic) {
                 Prefs.dynamicColor.value = it
             }
+            SwitchRow(Icons.Filled.Contrast, "True black", "Pure black behind the content, for AMOLED screens", amoled) {
+                Prefs.amoled.value = it
+            }
+            ActionRow(Icons.Filled.ColorLens, "Accent colour", Accents.byIndex(accent).name) { accentDialog = true }
 
             SectionLabel("Movies")
             ActionRow(
@@ -315,6 +324,12 @@ fun SettingsScreen() {
         }
     }
 
+    if (accentDialog) {
+        ChoiceDialog("Accent colour", Accents.all.map { it.name }, accent, onDismiss = { accentDialog = false }) {
+            Prefs.accent.value = it
+            accentDialog = false
+        }
+    }
     if (themeDialog) {
         ChoiceDialog("Theme", listOf("Same as the phone", "Light", "Dark"), theme, onDismiss = { themeDialog = false }) {
             Prefs.theme.value = it

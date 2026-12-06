@@ -133,7 +133,7 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-gif:3.6.3")
     implementation("io.coil-kt.coil3:coil-svg:3.6.3")
     implementation("io.github.awxkee:jxl-coder:2.2.0")
-    implementation("me.saket.telephoto:zoomable-image-coil3:0.16.0")
+    implementation("me.saket.telephoto:zoomable-image-coil3:0.19.0")
 
     // Installs the ahead-of-time profiles that Compose and the other libraries ship, so a sideloaded
     // APK starts and scrolls faster from the first days, not only after Android's own learning.

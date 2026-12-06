@@ -84,6 +84,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -183,7 +184,9 @@ fun MiniAvatar(title: String, info: ChatInfo?, size: androidx.compose.ui.unit.Dp
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            title.trim().take(1).uppercase(Locale.getDefault()).ifBlank { "#" },
+            // The locale comes from the composition, not from a static read, so a language change
+            // recomposes this instead of leaving a stale letter behind.
+            title.trim().take(1).uppercase(LocalConfiguration.current.locales[0]).ifBlank { "#" },
             color = MaterialTheme.colorScheme.onPrimaryContainer,
             fontSize = (size.value * 0.45f).sp,
             fontWeight = FontWeight.SemiBold,

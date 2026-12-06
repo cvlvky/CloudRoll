@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -84,7 +85,15 @@ import com.cvlvky.cloudroll.tg.TgMedia
 import com.cvlvky.cloudroll.util.Fmt
 import kotlinx.coroutines.delay
 
-private enum class MusicView(val label: String) { SONGS("All songs"), FAVOURITES("Favourites"), VOICE("Voice messages") }
+private enum class MusicView(val label: String) {
+    SONGS("All songs"),
+    FAVOURITES("Favourites"),
+    RECENT("Recent"),
+    ARTISTS("Artists"),
+    ALBUMS("Albums"),
+    MOST("Most played"),
+    VOICE("Voice messages"),
+}
 
 /** Every song and voice message from your chats, playable like a music app. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -144,6 +153,10 @@ fun MusicScreen() {
         }
         when (view) {
             MusicView.FAVOURITES -> FavouritesList(favourites, now.key)
+            MusicView.RECENT -> RecentList(now.key)
+            MusicView.ARTISTS -> ArtistsList(now.key)
+            MusicView.ALBUMS -> AlbumsList(now.key)
+            MusicView.MOST -> MostPlayedList(now.key)
             else -> {
                 val filter = if (view == MusicView.VOICE) MediaFilter.VOICE else MediaFilter.MUSIC
                 val feed = remember(view, query, chosen) {
@@ -206,6 +219,8 @@ private fun TrackList(feed: Feed, playingKey: String, favourites: Set<String>, l
 
 @Composable
 private fun TrackRow(m: TgMedia, playing: Boolean, favourite: Boolean, onClick: () -> Unit) {
+    val ctx = LocalContext.current
+    var menu by remember { mutableStateOf(false) }
     MediaRow(
         m,
         showChat = true,
@@ -218,6 +233,25 @@ private fun TrackRow(m: TgMedia, playing: Boolean, favourite: Boolean, onClick: 
                 )
             }
             if (playing) Icon(Icons.Filled.MusicNote, "Playing", tint = MaterialTheme.colorScheme.primary)
+            Box {
+                IconButton(onClick = { menu = true }) {
+                    Icon(Icons.Filled.MoreVert, "More for this song", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Play next") },
+                        onClick = { menu = false; Music.playNext(ctx, listOf(m)) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Add to queue") },
+                        onClick = { menu = false; Music.addToQueue(ctx, listOf(m)) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Open the player") },
+                        onClick = { menu = false; Nav.go(Screen.Player) },
+                    )
+                }
+            }
         },
         onClick = onClick,
     )
@@ -264,174 +298,6 @@ private fun FavouritesList(keys: Set<String>, playingKey: String) {
         }
         itemsIndexed(items, key = { _, m -> m.key }) { i, m ->
             TrackRow(m, playing = m.key == playingKey, favourite = true) { Music.play(ctx, items.toList(), i) }
-        }
-    }
-}
-
-/** The full music player. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun PlayerScreen() {
-    val now by Music.state.collectAsState()
-    val favourites by Prefs.favourites.flow.collectAsState()
-    var position by remember { mutableLongStateOf(0L) }
-    var duration by remember { mutableLongStateOf(0L) }
-    var dragging by remember { mutableStateOf(false) }
-    var dragValue by remember { mutableFloatStateOf(0f) }
-    var speedMenu by remember { mutableStateOf(false) }
-    var sleepMenu by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            if (!dragging) {
-                position = Music.position()
-                duration = Music.duration()
-            }
-            delay(400)
-        }
-    }
-    LaunchedEffect(now.active) { if (!now.active) Nav.back() }
-    val cur = Music.current()
-    Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("Now playing") },
-            navigationIcon = { IconButton(onClick = { Nav.back() }) { Icon(Icons.Filled.ArrowBack, "Back") } },
-            actions = {
-                IconButton(onClick = { Music.stop() }) { Icon(Icons.Filled.Close, "Stop and close") }
-            },
-        )
-        Column(
-            Modifier.fillMaxSize().padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Spacer(Modifier.height(12.dp))
-            Box(
-                Modifier
-                    .fillMaxWidth(0.82f)
-                    .aspectRatio(1f)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (cur?.thumb != null) {
-                    TdImage(cur.thumb, cur.mini, Modifier.fillMaxSize(), target = 600)
-                } else {
-                    Icon(Icons.Filled.MusicNote, null, Modifier.size(96.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                }
-            }
-            Spacer(Modifier.height(24.dp))
-            Text(
-                now.title.ifBlank { "Playing" },
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (now.artist.isNotBlank()) {
-                Text(now.artist, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-            }
-            Spacer(Modifier.height(16.dp))
-            Slider(
-                value = if (dragging) dragValue else if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f,
-                onValueChange = {
-                    dragging = true
-                    dragValue = it
-                },
-                onValueChangeFinished = {
-                    Music.seekTo((dragValue * duration).toLong())
-                    position = (dragValue * duration).toLong()
-                    dragging = false
-                },
-            )
-            Row(Modifier.fillMaxWidth()) {
-                Text(Fmt.durationMs(if (dragging) (dragValue * duration).toLong() else position), style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.weight(1f))
-                Text(Fmt.durationMs(duration), style = MaterialTheme.typography.bodySmall)
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = { Music.toggleShuffle() }) {
-                    Icon(Icons.Filled.Shuffle, "Shuffle", tint = if (now.shuffle) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                IconButton(onClick = { Music.previous() }) { Icon(Icons.Filled.SkipPrevious, "Previous", Modifier.size(36.dp)) }
-                FilledIconButton(
-                    onClick = { Music.toggle() },
-                    modifier = Modifier.size(72.dp),
-                    colors = IconButtonDefaults.filledIconButtonColors(),
-                ) {
-                    Icon(if (now.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (now.playing) "Pause" else "Play", Modifier.size(40.dp))
-                }
-                IconButton(onClick = { Music.next() }) { Icon(Icons.Filled.SkipNext, "Next", Modifier.size(36.dp)) }
-                IconButton(onClick = { Music.cycleRepeat() }) {
-                    Icon(
-                        if (now.repeat == Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
-                        "Repeat",
-                        tint = if (now.repeat != Player.REPEAT_MODE_OFF) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                val fav = now.key.isNotBlank() && now.key in favourites
-                IconButton(onClick = { if (now.key.isNotBlank()) Prefs.toggleFavourite(now.key) }) {
-                    Icon(
-                        if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                        "Favourite",
-                        tint = if (fav) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Box {
-                    OutlinedButton(onClick = { speedMenu = true }) {
-                        SmallIcon(Icons.Filled.Speed)
-                        Text("  ${now.speed}×")
-                    }
-                    DropdownMenu(expanded = speedMenu, onDismissRequest = { speedMenu = false }) {
-                        listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { s ->
-                            DropdownMenuItem(text = { Text("$s×") }, onClick = {
-                                Music.setSpeed(s)
-                                speedMenu = false
-                            })
-                        }
-                    }
-                }
-                Box {
-                    val sleepLabel = when {
-                        now.sleepAtEnd -> "End of track"
-                        now.sleepAt > 0 -> "${((now.sleepAt - System.currentTimeMillis()) / 60_000).coerceAtLeast(0) + 1} min"
-                        else -> "Sleep"
-                    }
-                    OutlinedButton(onClick = { sleepMenu = true }) {
-                        SmallIcon(Icons.Filled.Bedtime)
-                        Text("  $sleepLabel")
-                    }
-                    DropdownMenu(expanded = sleepMenu, onDismissRequest = { sleepMenu = false }) {
-                        listOf(15, 30, 45, 60, 90).forEach { m ->
-                            DropdownMenuItem(text = { Text("$m minutes") }, onClick = {
-                                Music.sleep(m)
-                                sleepMenu = false
-                            })
-                        }
-                        DropdownMenuItem(text = { Text("End of this track") }, onClick = {
-                            Music.sleep(0)
-                            sleepMenu = false
-                        })
-                        if (now.sleepAt > 0 || now.sleepAtEnd) {
-                            DropdownMenuItem(text = { Text("Turn off the sleep timer") }, onClick = {
-                                Music.cancelSleep()
-                                sleepMenu = false
-                            })
-                        }
-                    }
-                }
-            }
-            if (now.count > 1) {
-                Spacer(Modifier.height(12.dp))
-                Text("Track ${now.index + 1} of ${now.count}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
         }
     }
 }
