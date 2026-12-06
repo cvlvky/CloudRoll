@@ -57,6 +57,12 @@ object Prefs {
     val theme = int("theme", 0)
     val dynamicColor = bool("dynamic_color", true)
 
+    /** True black for the dark theme: an OLED panel switches those pixels off. */
+    val amoled = bool("amoled", true)
+
+    /** Which accent the app draws with; see ui/Theme.kt. */
+    val accent = int("accent", 0)
+
     // Privacy
     val appLock = bool("app_lock", false)
     val hiddenChats = strings("hidden_chats")

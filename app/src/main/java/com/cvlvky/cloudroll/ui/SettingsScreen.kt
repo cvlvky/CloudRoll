@@ -92,12 +92,16 @@ fun SettingsScreen() {
     val me by Tg.me.collectAsState()
     val theme by Prefs.theme.flow.collectAsState()
     val dynamic by Prefs.dynamicColor.flow.collectAsState()
+    val amoled by Prefs.amoled.flow.collectAsState()
+    val accentIndex by Prefs.accent.flow.collectAsState()
+    val accentNames = listOf("Azure", "Violet", "Emerald", "Amber", "Rose")
     val lock by Prefs.appLock.flow.collectAsState()
     val hidden by Prefs.hiddenChats.flow.collectAsState()
     val limit by Prefs.cacheLimitGb.flow.collectAsState()
     val saving by SaveEngine.state.collectAsState()
     var cache by remember { mutableLongStateOf(-1L) }
     var themeDialog by remember { mutableStateOf(false) }
+    var accentDialog by remember { mutableStateOf(false) }
     var limitDialog by remember { mutableStateOf(false) }
     var confirmLogout by remember { mutableStateOf(false) }
     var checking by remember { mutableStateOf(false) }
@@ -164,6 +168,10 @@ fun SettingsScreen() {
             SwitchRow(Icons.Filled.Palette, "Colours from the wallpaper", "Use Android's colours from your wallpaper (Android 12 and newer)", dynamic) {
                 Prefs.dynamicColor.value = it
             }
+            SwitchRow(Icons.Filled.Brightness6, "True black", "Pure black in the dark theme, so an OLED screen switches those pixels off", amoled) {
+                Prefs.amoled.value = it
+            }
+            ActionRow(Icons.Filled.Brightness6, "Accent colour", accentNames[accentIndex.coerceIn(0, accentNames.lastIndex)]) { accentDialog = true }
 
             SectionLabel("Movies")
             ActionRow(
@@ -451,6 +459,12 @@ fun SettingsScreen() {
         ChoiceDialog("Theme", listOf("Same as the phone", "Light", "Dark"), theme, onDismiss = { themeDialog = false }) {
             Prefs.theme.value = it
             themeDialog = false
+        }
+    }
+    if (accentDialog) {
+        ChoiceDialog("Accent colour", accentNames, accentIndex.coerceIn(0, accentNames.lastIndex), onDismiss = { accentDialog = false }) {
+            Prefs.accent.value = it
+            accentDialog = false
         }
     }
     if (limitDialog) {
